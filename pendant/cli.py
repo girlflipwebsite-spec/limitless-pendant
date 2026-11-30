@@ -22,7 +22,7 @@ import sys
 
 import click
 
-from .ble_client import PendantClient, scan_for_pendants
+from .ble_client import PendantClient, resolve_pendant_address, scan_for_pendants
 from .ble_errors import friendly_ble_error
 from .config import get_pendant_address, save_pendant_address
 from .logging_utils import SessionLog
@@ -85,7 +85,7 @@ def _run_ble(coro):
 
 async def _connected_client(log) -> PendantClient:
     try:
-        address = get_pendant_address()
+        address = await resolve_pendant_address(log.echo)
     except RuntimeError as exc:
         raise click.ClickException(str(exc))
     client = PendantClient(address, log=log.echo)

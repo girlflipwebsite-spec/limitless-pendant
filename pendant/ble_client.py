@@ -23,6 +23,8 @@ from .config import (
     AUDIO_SERVICE_UUID,
     CONTROL_CHAR_UUID,
     KNOWN_STANDARD_UUIDS,
+    get_pendant_address,
+    save_pendant_address,
 )
 from .protocol import PendantProtocol
 from .sync_state import SyncState
@@ -300,3 +302,25 @@ async def scan_for_pendants(duration: float = 10.0) -> list[ScanResult]:
             )
         )
     return results
+
+
+async def resolve_pendant_address(log: Callable[[str], None] = print) -> str:
+    """Return the saved Pendant address; if none is saved yet, scan for the
+    Pendant, save the address, and return it. Raises RuntimeError with a
+    plain-language message if no Pendant is found."""
+    try:
+        return get_pendant_address()
+    except RuntimeError:
+        pass
+    log("No saved Pendant yet - scanning for it (about 10 seconds)...")
+    results = await scan_for_pendants()
+    pendants = [r for r in results if r.is_pendant]
+    if not pendants:
+        raise RuntimeError(
+            "No Pendant found nearby. Make sure it is powered on and awake (tap it), "
+            "and that it isn't connected to a phone via the official Limitless app, "
+            "then try again."
+        )
+    save_pendant_address(pendants[0].address)
+    log(f"Found Pendant {pendants[0].address} - saved for next time.")
+    return pendants[0].address

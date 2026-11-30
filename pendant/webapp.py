@@ -227,13 +227,12 @@ def index():
 @app.route("/sync", methods=["POST"])
 def sync_route():
     def task(job: Job) -> dict:
-        from .ble_client import PendantClient
+        from .ble_client import PendantClient, resolve_pendant_address
         from .sync_state import SyncState
 
-        address = get_pendant_address()
-        client = PendantClient(address, log=job.log_line)
-
         async def run():
+            address = await resolve_pendant_address(job.log_line)
+            client = PendantClient(address, log=job.log_line)
             connected = await client.connect()
             if not connected:
                 raise RuntimeError("Could not connect to the Pendant - see the log for details.")
