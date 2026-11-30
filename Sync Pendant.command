@@ -2,9 +2,7 @@
 # Double-click this file in Finder to sync the Pendant and update today's transcript.
 cd "$(dirname "$0")"
 
-if [ -d ".venv" ]; then
-    source .venv/bin/activate
-fi
+source ./_bootstrap.sh
 
 echo "Syncing Pendant..."
 if ! python3 -m pendant.cli sync; then
