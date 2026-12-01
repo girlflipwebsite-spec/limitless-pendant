@@ -79,6 +79,7 @@ class PendantClient:
         self._awaited_response_type: Optional[str] = None
         self._battery_level: Optional[dict] = None
         self._download_pages: list[DownloadedPage] = []
+        self._downloading = False
         self._download_active = False
         self._last_page_at: Optional[float] = None
 
@@ -89,7 +90,8 @@ class PendantClient:
             self._log(f"  [warn] failed to parse BLE envelope: {exc}")
             return
         if payload is None:
-            self._log(f"  [debug] received BLE fragment ({len(data)} bytes), waiting for the rest")
+            if not self._downloading:
+                self._log(f"  [debug] received BLE fragment ({len(data)} bytes), waiting for the rest")
             return  # waiting on more fragments
 
         try:
@@ -99,7 +101,10 @@ class PendantClient:
             return
 
         rtype = response.get("type")
-        self._log(f"  [debug] received response type={rtype!r} ({len(payload)} bytes)")
+        # Bulk audio pages arrive by the thousand during a sync; logging each
+        # one floods the log (and the GUI's browser page) for no benefit.
+        if rtype != "storage_buffer":
+            self._log(f"  [debug] received response type={rtype!r} ({len(payload)} bytes)")
         if rtype not in ("storage_buffer",):
             # Raw hex for anything except bulk audio pages (flash_page data
             # can be large) - lets us hand-verify field parsing against the
@@ -250,6 +255,7 @@ class PendantClient:
         self._last_page_at = None
 
         self._log("Downloading recordings (this can take a while for a full device)...")
+        self._downloading = True
         await self._send("download_flash_pages", batch=True, realtime=False)
 
         # Wait for the first page, then keep waiting until pages stop
@@ -274,6 +280,7 @@ class PendantClient:
                 self._log("  [warn] download hit the overall time limit; run sync again to continue")
                 break
 
+        self._downloading = False
         self._log(f"Download finished: {len(self._download_pages)} pages in {int(loop.time() - start)}s")
 
         result = SyncResult(pages_received=len(self._download_pages))

@@ -302,7 +302,7 @@ def job_status_route(job_id):
     job = get_job(job_id)
     if job is None:
         return jsonify({"status": "error", "error": "Unknown job", "log": []}), 404
-    return jsonify({"status": job.status, "result": job.result, "error": job.error, "log": job.log})
+    return jsonify({"status": job.status, "result": job.result, "error": job.error, "log": job.log[-200:]})
 
 
 @app.route("/download/<job_id>")
