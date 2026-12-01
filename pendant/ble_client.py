@@ -36,7 +36,16 @@ READ_TIMEOUT_SEC = 10.0
 # message (see PROTOCOL.md) so this is a heuristic - if real hardware shows a
 # clearer end-of-download signal (e.g. a status message with 0% pending),
 # switch to that instead once Phase 2 confirms it.
-DOWNLOAD_IDLE_TIMEOUT_SEC = 5.0
+#
+# Real-device finding (2026-12-01): 5s was too short. The Pendant streams
+# pages in bursts with pauses, and the download was being cut off while pages
+# were still arriving (more storage_buffer notifications showed up in the log
+# after the summary was printed), so the newest recordings were never
+# received and every sync reported "0 new". Use a generous idle window, and
+# only cap total time as a safety net.
+DOWNLOAD_IDLE_TIMEOUT_SEC = 30.0
+DOWNLOAD_FIRST_PAGE_TIMEOUT_SEC = 60.0
+DOWNLOAD_MAX_TOTAL_SEC = 1800.0
 CONNECT_SCAN_TIMEOUT_SEC = 10.0
 COMMAND_RESPONSE_TIMEOUT_SEC = 15.0
 
@@ -247,14 +256,25 @@ class PendantClient:
         # arriving for DOWNLOAD_IDLE_TIMEOUT_SEC (see module docstring).
         loop = asyncio.get_event_loop()
         start = loop.time()
+        next_progress = 500
         while True:
             await asyncio.sleep(0.5)
-            if self._download_pages and self._last_page_at is not None:
-                if loop.time() - self._last_page_at > DOWNLOAD_IDLE_TIMEOUT_SEC:
+            now = loop.time()
+            count = len(self._download_pages)
+            if count >= next_progress:
+                self._log(f"  ...{count} pages received so far ({int(now - start)}s)")
+                next_progress += 500
+            if count and self._last_page_at is not None:
+                if now - self._last_page_at > DOWNLOAD_IDLE_TIMEOUT_SEC:
                     break
-            if loop.time() - start > 180:
-                self._log("  [warn] download timed out waiting for pages")
+            elif now - start > DOWNLOAD_FIRST_PAGE_TIMEOUT_SEC:
+                self._log("  [warn] no pages received from the device")
                 break
+            if now - start > DOWNLOAD_MAX_TOTAL_SEC:
+                self._log("  [warn] download hit the overall time limit; run sync again to continue")
+                break
+
+        self._log(f"Download finished: {len(self._download_pages)} pages in {int(loop.time() - start)}s")
 
         result = SyncResult(pages_received=len(self._download_pages))
         assembler = RecordingAssembler()
