@@ -17,7 +17,7 @@ Short, plain steps. Each test takes about 10 minutes of your time, plus one over
 ## Test B: Android phone
 
 1. Open the link or file I send you on the Android phone and install the app (if asked, allow "Install unknown apps" for your browser or files app).
-2. Open the app, allow Bluetooth and notifications when asked.
+2. Open the app. (It will not ask for anything yet.)
 3. Tap **Connect**. The Bluetooth ("Nearby devices") and notification permission questions appear now, after you tap Connect, not when the app opens. Allow both. Wait until the log says connected, then tap **Sync**. Wait until the log says sync finished.
 4. A small notification stays at the top of the phone while the app runs. Leave it alone, it is what keeps the connection alive. Ignore the **Replay fixture** button, it is only for me.
 5. Samsung, Xiaomi, Huawei and OnePlus phones often shut apps down in the background. On these phones: Settings > Apps > this app > Battery, and set it to **Unrestricted**.
@@ -27,7 +27,7 @@ Short, plain steps. Each test takes about 10 minutes of your time, plus one over
 ## Test C: iPhone
 
 1. Install **TestFlight** from the App Store, then open the invite link I send you and tap Install.
-2. Open the app, allow Bluetooth and notifications.
+2. Open the app. (It will not ask for anything yet.)
 3. Tap **Connect** and allow the Bluetooth question that appears after you tap it. Wait until the log says connected, then tap **Sync**. Wait until the log says sync finished. Ignore the **Replay fixture** button, it is only for me.
 4. Press Home (swipe up gently). **Do not swipe the app away** in the app switcher: the iPhone will not wake a closed app. Plug in and leave the phone near the Pendant overnight.
 5. In the morning open the app and look at the log first. Then tap **Sync**, wait until the log says sync finished, then tap **Share Log** and send it to me.
