@@ -5,7 +5,7 @@ Usage:
     python -m pendant.cli status
     python -m pendant.cli info
     python -m pendant.cli explore
-    python -m pendant.cli sync
+    python -m pendant.cli sync [--capture] [--replay <fixture dir> [--replay-speed N]]
     python -m pendant.cli decode <opus_file>
     python -m pendant.cli transcribe <YYYY-MM-DD> [--to <date>] [--format md|txt|json]
     python -m pendant.cli combine-audio <YYYY-MM-DD> [--to <date>]
@@ -188,48 +188,135 @@ def explore():
         _run_ble(run())
 
 
+def _print_sync_result(log, result) -> None:
+    if result.pages_received == 0:
+        _no_response_help(log)
+
+    log.echo("")
+    log.echo(f"Pages received: {result.pages_received}")
+    log.echo(f"  new: {result.pages_new}  already downloaded: {result.pages_already_seen}")
+    log.echo(f"Recordings saved: {len(result.recordings_saved)}")
+    for saved in result.recordings_saved:
+        log.echo(
+            f"  session {saved['session']} run {saved['run']}: "
+            f"{saved['page_count']} pages -> {saved['opus_path'] or '(no plaintext audio)'}"
+        )
+        if saved["is_encrypted"]:
+            log.echo(
+                "    [!] this recording's audio is ENCRYPTED. Decrypting it requires "
+                "injecting a new key onto the device (a 'rekey'), which the project's "
+                "safety rules say NOT to do without discussing it with you first - "
+                "see CLAUDE.md Section 7.4 / Section 9. No audio was saved for it."
+            )
+
+    if result.any_encrypted:
+        log.echo("")
+        log.echo(
+            "SUMMARY: at least one recording on this device is encrypted. "
+            "This is the key open question from the project plan (Section 7.4) - "
+            "please share this log so we can decide how to proceed."
+        )
+
+
+def _replay_sync(log, fixture_dir: str, speed: float) -> None:
+    """sync --replay: run the real sync code against a captured fixture. No
+    Bluetooth, no Pendant. Output goes to data/replay_output/, never into the
+    real recordings folder or the real sync state."""
+    import json
+    import shutil
+    from pathlib import Path
+
+    from .capture import assemble_recordings, compare_with_expected, summarize_recordings
+    from .config import REPLAY_OUTPUT_DIR
+    from .replay import ReplayTransport
+
+    fixture = Path(fixture_dir)
+    if not (fixture / "notifications.jsonl").exists():
+        raise click.ClickException(f"{fixture} has no notifications.jsonl - is it a fixture folder?")
+
+    out = REPLAY_OUTPUT_DIR / fixture.resolve().name
+    if out.exists():
+        shutil.rmtree(out)  # our own previous replay output, nothing else
+    out.mkdir(parents=True)
+
+    async def run():
+        client = PendantClient("replay", log=log.echo)
+        # Replays have no 30 s of silence to wait out at the end.
+        client.download_idle_timeout = 2.0
+        client.download_first_page_timeout = 10.0
+        await client.attach_transport(ReplayTransport.from_fixture(fixture, speed))
+        try:
+            log.echo(f"Replaying {fixture} (speed {speed if speed > 0 else 'instant'}) - no Bluetooth involved.")
+            await _best_effort_sync_time(client, log)
+            result = await client.sync_recordings(
+                SyncState(path=out / "sync_state.json"), recordings_dir=out / "recordings"
+            )
+        finally:
+            await client.disconnect()
+        return client, result
+
+    client, result = asyncio.run(run())
+    _print_sync_result(log, result)
+
+    expected_path = fixture / "expected.json"
+    if expected_path.exists():
+        recordings, counts = assemble_recordings(client._download_pages)
+        diffs = compare_with_expected(
+            summarize_recordings(recordings, counts), json.loads(expected_path.read_text())
+        )
+        log.echo("")
+        if diffs:
+            log.echo("REPLAY RESULT: MISMATCH with expected.json:")
+            for d in diffs:
+                log.echo(f"  - {d}")
+            raise click.ClickException("Replay did not reproduce expected.json")
+        log.echo("REPLAY RESULT: MATCHES expected.json")
+    log.echo(f"Replay output: {out}")
+
+
 @cli.command()
-def sync():
+@click.option(
+    "--capture",
+    is_flag=True,
+    envvar="PENDANT_CAPTURE",
+    help="Also save the raw Bluetooth traffic to data/fixtures/ for use as a test fixture "
+    "(listening only; sends nothing extra). Also switched on by PENDANT_CAPTURE=1.",
+)
+@click.option(
+    "--replay",
+    "replay_dir",
+    type=click.Path(exists=True, file_okay=False),
+    help="Run the sync logic against a captured fixture folder instead of a real Pendant.",
+)
+@click.option("--replay-speed", default=20.0, show_default=True, help="Replay speed factor (0 = instant).")
+def sync(capture, replay_dir, replay_speed):
     """Download all NEW recordings from the device and save them locally,
     organized by date. Never deletes anything from the device."""
+    if replay_dir and capture:
+        raise click.UsageError("--capture and --replay cannot be combined")
+
     with SessionLog("sync") as log:
+        if replay_dir:
+            _replay_sync(log, replay_dir, replay_speed)
+            return
+
         async def run():
             client = await _connected_client(log)
+            recorder = None
             try:
                 log.echo("")
+                sync_state = SyncState()
+                if capture:
+                    from .capture import start_capture
+
+                    recorder = start_capture(client, sync_state, log.echo)
                 await _best_effort_sync_time(client, log)
 
-                sync_state = SyncState()
                 result = await client.sync_recordings(sync_state)
-
-                if result.pages_received == 0:
-                    _no_response_help(log)
-
-                log.echo("")
-                log.echo(f"Pages received: {result.pages_received}")
-                log.echo(f"  new: {result.pages_new}  already downloaded: {result.pages_already_seen}")
-                log.echo(f"Recordings saved: {len(result.recordings_saved)}")
-                for saved in result.recordings_saved:
-                    log.echo(
-                        f"  session {saved['session']} run {saved['run']}: "
-                        f"{saved['page_count']} pages -> {saved['opus_path'] or '(no plaintext audio)'}"
-                    )
-                    if saved["is_encrypted"]:
-                        log.echo(
-                            "    [!] this recording's audio is ENCRYPTED. Decrypting it requires "
-                            "injecting a new key onto the device (a 'rekey'), which the project's "
-                            "safety rules say NOT to do without discussing it with you first - "
-                            "see CLAUDE.md Section 7.4 / Section 9. No audio was saved for it."
-                        )
-
-                if result.any_encrypted:
-                    log.echo("")
-                    log.echo(
-                        "SUMMARY: at least one recording on this device is encrypted. "
-                        "This is the key open question from the project plan (Section 7.4) - "
-                        "please share this log so we can decide how to proceed."
-                    )
+                _print_sync_result(log, result)
             finally:
+                if recorder is not None:
+                    recorder.close_quietly()
                 await client.disconnect()
 
         _run_ble(run())

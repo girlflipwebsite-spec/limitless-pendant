@@ -236,9 +236,14 @@ def sync_route():
             connected = await client.connect()
             if not connected:
                 raise RuntimeError("Could not connect to the Pendant - see the log for details.")
+            recorder = None
             try:
-                await client.sync_time()
                 state = SyncState()
+                from .capture import capture_enabled, start_capture
+
+                if capture_enabled():
+                    recorder = start_capture(client, state, job.log_line)
+                await client.sync_time()
                 result = await client.sync_recordings(state)
                 return {
                     "pages_received": result.pages_received,
@@ -247,6 +252,8 @@ def sync_route():
                     "any_encrypted": result.any_encrypted,
                 }
             finally:
+                if recorder is not None:
+                    recorder.close_quietly()
                 await client.disconnect()
 
         try:
