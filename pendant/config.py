@@ -61,6 +61,8 @@ TRANSCRIPTS_DIR = DATA_DIR / "transcripts"     # transcripts/<YYYY-MM-DD>.md
 AUDIO_EXPORTS_DIR = DATA_DIR / "audio_exports"  # combined listen-back WAV files for a day/range
 LOGS_DIR = DATA_DIR / "logs"                   # diagnostic logs to send back to the developer
 SYNC_STATE_PATH = DATA_DIR / "sync_state.json"
+FIXTURES_DIR = DATA_DIR / "fixtures"              # sync --capture output (contains real audio: never commit)
+REPLAY_OUTPUT_DIR = DATA_DIR / "replay_output"    # sync --replay output, kept apart from real recordings
 PENDANT_ADDRESS_FILE = DATA_DIR / "pendant_address.txt"  # saved automatically by `scan`
 
 

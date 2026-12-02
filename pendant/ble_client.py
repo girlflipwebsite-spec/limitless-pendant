@@ -15,6 +15,7 @@ the commands in protocol.ALLOWED_COMMANDS (info/status/clock-sync/download).
 import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Callable, Optional
 
 from .audio_store import DownloadedPage, RecordingAssembler, save_recording
@@ -83,7 +84,18 @@ class PendantClient:
         self._download_active = False
         self._last_page_at: Optional[float] = None
 
+        # Optional read-only listener (pendant/capture.py). It only observes
+        # notifications and the names of commands we send; it sends nothing.
+        self.capture = None
+        # Instance copies of the download timeouts so replay/tests can shorten
+        # them. Real use keeps the module defaults above.
+        self.download_idle_timeout = DOWNLOAD_IDLE_TIMEOUT_SEC
+        self.download_first_page_timeout = DOWNLOAD_FIRST_PAGE_TIMEOUT_SEC
+        self.download_max_total = DOWNLOAD_MAX_TOTAL_SEC
+
     async def _notification_handler(self, _sender, data: bytes) -> None:
+        if self.capture is not None:
+            self.capture.record_notification(data)
         try:
             payload = self.protocol.parse_ble_message(data)
         except Exception as exc:
@@ -171,6 +183,13 @@ class PendantClient:
         await self._client.start_notify(AUDIO_DATA_CHAR_UUID, self._notification_handler)
         return True
 
+    async def attach_transport(self, transport) -> None:
+        """Use a stand-in for bleak's BleakClient (pendant/replay.py) instead
+        of scanning and connecting. Everything else, including the
+        notification handler and the command allowlist, is unchanged."""
+        self._client = transport
+        await transport.start_notify(AUDIO_DATA_CHAR_UUID, self._notification_handler)
+
     async def explore_services(self) -> None:
         """List every GATT service/characteristic this device exposes, and
         try reading any standard (non-custom) readable characteristics.
@@ -212,6 +231,8 @@ class PendantClient:
 
     async def _send(self, cmd_type: str, **kwargs) -> None:
         cmd = self.protocol.create_command(cmd_type, **kwargs)
+        if self.capture is not None:
+            self.capture.record_command(cmd_type)
         self._log(f"  [debug] sending command {cmd_type!r} ({len(cmd)} bytes, write-with-response)")
         # Confirmed on real hardware: write-without-response silently never
         # reached the device's application layer (no GATT error, but also
@@ -246,11 +267,20 @@ class PendantClient:
     async def sync_time(self) -> dict:
         return await self._request("set_current_time", "set_current_time_response")
 
-    async def sync_recordings(self, sync_state: Optional[SyncState] = None) -> SyncResult:
+    async def sync_recordings(
+        self,
+        sync_state: Optional[SyncState] = None,
+        recordings_dir: Optional[Path] = None,
+    ) -> SyncResult:
         """Download all flash pages currently on the device, save any new
         recordings to disk organized by date, and update sync_state so
-        already-downloaded pages aren't re-saved next time."""
-        sync_state = sync_state or SyncState()
+        already-downloaded pages aren't re-saved next time. `recordings_dir`
+        overrides where recordings are written (used by sync --replay so
+        replays never touch the real data/recordings folder)."""
+        # `is None`, not `or`: SyncState defines __len__, so an EMPTY state is
+        # falsy and `or` would silently swap it for the real data/sync_state.json.
+        if sync_state is None:
+            sync_state = SyncState()
         self._download_pages = []
         self._last_page_at = None
 
@@ -271,12 +301,12 @@ class PendantClient:
                 self._log(f"  ...{count} pages received so far ({int(now - start)}s)")
                 next_progress += 500
             if count and self._last_page_at is not None:
-                if now - self._last_page_at > DOWNLOAD_IDLE_TIMEOUT_SEC:
+                if now - self._last_page_at > self.download_idle_timeout:
                     break
-            elif now - start > DOWNLOAD_FIRST_PAGE_TIMEOUT_SEC:
+            elif now - start > self.download_first_page_timeout:
                 self._log("  [warn] no pages received from the device")
                 break
-            if now - start > DOWNLOAD_MAX_TOTAL_SEC:
+            if now - start > self.download_max_total:
                 self._log("  [warn] download hit the overall time limit; run sync again to continue")
                 break
 
@@ -296,13 +326,28 @@ class PendantClient:
                 result.pages_already_seen += 1
 
         for recording in assembler.finish():
-            saved = save_recording(recording, downloaded_at=downloaded_at)
+            if recordings_dir is not None:
+                saved = save_recording(recording, base_dir=recordings_dir, downloaded_at=downloaded_at)
+            else:
+                saved = save_recording(recording, downloaded_at=downloaded_at)
             result.recordings_saved.append(saved)
             if saved["is_encrypted"]:
                 result.any_encrypted = True
 
         sync_state.last_sync_iso = downloaded_at.isoformat()
         sync_state.save()
+
+        if self.capture is not None:
+            try:
+                self.capture.finish(self._download_pages, getattr(self._client, "mtu_size", None))
+                self._log(
+                    f"Capture saved to {self.capture.dir} "
+                    f"({self.capture.notifications_written} notifications, "
+                    f"{len(self.capture.kept_keys)} pages kept, "
+                    f"{self.capture.pages_skipped} already-downloaded pages skipped)"
+                )
+            except Exception as exc:  # never lose a finished sync over the capture
+                self._log(f"  [warn] could not finish the capture: {exc}")
         return result
 
 
