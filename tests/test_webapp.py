@@ -117,9 +117,18 @@ def test_export_audio_then_download(tmp_path, monkeypatch):
 
 
 def test_sync_route_fails_cleanly_without_saved_address(tmp_path, monkeypatch):
+    from pendant import ble_client
+
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "PENDANT_ADDRESS_FILE", tmp_path / "pendant_address.txt")
     monkeypatch.delenv("PENDANT_ADDRESS", raising=False)
+
+    # With no saved address, sync scans for the Pendant itself. Simulate a scan
+    # that finds nothing (no real Bluetooth in tests).
+    async def no_devices(*_args, **_kwargs):
+        return []
+
+    monkeypatch.setattr(ble_client, "scan_for_pendants", no_devices)
 
     client = webapp.app.test_client()
     resp = client.post("/sync")
@@ -127,7 +136,7 @@ def test_sync_route_fails_cleanly_without_saved_address(tmp_path, monkeypatch):
 
     data = _wait_for_job(client, job_id)
     assert data["status"] == "error"
-    assert "scan" in data["error"]
+    assert "No Pendant found" in data["error"]
 
 
 def test_unknown_job_returns_error():

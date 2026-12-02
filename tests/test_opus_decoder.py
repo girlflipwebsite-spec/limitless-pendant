@@ -36,11 +36,16 @@ def _make_test_tone_frames(num_frames=20, frame_samples=320):
 
 
 def test_parse_opus_toc_celt_20ms():
-    # CELT-only fullband, 20ms, mono: config=28 -> 0b11100, stereo=0, fc=0
-    toc = (28 << 3) | (0 << 2) | 0
+    # CELT-only fullband, 20ms, mono: config=31 -> 0b11111, stereo=0, fc=0.
+    # (RFC 6716 table: CELT FB configs 28..31 are 2.5, 5, 10, 20 ms, so
+    # config 28 is 2.5 ms, not 20 ms.)
+    toc = (31 << 3) | (0 << 2) | 0
     duration_ms, stereo = parse_opus_toc(toc)
     assert duration_ms == 20
     assert stereo is False
+
+    # and the shortest one, so the table is checked at both ends
+    assert parse_opus_toc(28 << 3)[0] == 2.5
 
 
 def test_decode_recovers_most_frames_from_synthetic_tone():

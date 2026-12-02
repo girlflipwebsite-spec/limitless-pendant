@@ -34,6 +34,8 @@ This is not a from-scratch reverse engineering project. Other developers have al
 
 ## 3. Explicit Non-Goals (do not build these)
 
+These non-goals describe the original Mac tool. They are superseded for Rememo AI by Section 12.
+
 - AI summaries inside the app
 - A chatbot
 - A cloud dashboard
@@ -307,3 +309,50 @@ Reproduced independently (Windows, no hardware needed) and found the real cause:
 Pinned `av<13` in `requirements.txt` with a comment explaining why. Client's venv can stay on `python3.12` (no downside to that pin, and 3.11-3.13 is still the right range to recommend generally), just needs `pip install -r requirements.txt` again to pick up the corrected `av` version.
 
 **Hours so far:** ~3-4 sessions (initial build-out, hardware-informed protocol fixes, the hour-16 checkpoint, this final review + address-persistence fix, and the web GUI addition). Still well under the 30-hour cap.
+
+---
+
+## 12. Rememo AI multi-platform scope
+
+**Product name:** Rememo AI. The client approved this scope. Sections 1 to 11 above describe the original Mac tool and remain accurate for it; the Section 3 non-goals no longer apply to Rememo AI.
+
+**Goal:** turn the working Mac tool into a multi-platform product. A Pendant syncs over BLE to a Mac, iPhone or Android uploader, every recording is uploaded automatically to a cloud API, the cloud stores, decodes and transcribes it, and a web app lets the user browse days and date ranges, read transcripts, play and download audio, and export. Full plan: `docs/MULTIPLATFORM_PLAN.md`. Step-by-step: `docs/START_HERE.md` and `docs/prompts/`.
+
+**Architecture:**
+
+```
+Pendant --BLE--> Mac app (pendant/, + upload) ---\
+Pendant --BLE--> iOS / Android app (mobile/) ------> Cloud API (server/) --> Storage + Transcription
+                                                              |
+                                                     Web app (web/)
+```
+
+Mac, iOS and Android apps are thin: BLE, a local queue, upload. Decoding, transcription and search run on the server (the existing Python modules move there unchanged).
+
+**Stack decisions:**
+- Server: FastAPI, PostgreSQL, Redis and RQ, S3-compatible object storage, faster-whisper
+- Web: Next.js
+- Mobile: Flutter (iOS and Android)
+
+**Repo layout:**
+- `pendant/`, `proto/`, `tests/`, `*.command`: existing Mac tool. Do not modify or move without an explicit task.
+- `server/`: cloud backend
+- `web/`: web app
+- `mobile/`: Flutter app
+- `docs/`: plans, prompts, design tokens; `docs/wireframes/` for images
+
+**Rules that apply to every platform:**
+- The Section 4 Hard Safety Rules apply to all platforms (Mac, iOS, Android, server tooling). Read-only, no reset, no erase, no rekey, no firmware, no pairing changes.
+- Never send any Pendant command outside the allowlist in `pendant/protocol.py` (`get_device_info`, `get_device_status`, `set_current_time`, `download_flash_pages` in batch mode). New platforms hard-code the same allowlist.
+- BLE control writes must be write-with-response. MTU 498. Download idle timeout 30 seconds.
+- No Limitless branding: no name, logo or copied assets anywhere in Rememo AI.
+- Audio and transcripts are private: private storage bucket, signed URLs, TLS, per-user isolation. Real recordings (`data/`) and secrets (`.env`) are never committed or pasted into prompts.
+
+### Phase status
+
+- [x] Step 1: Repo structure and CLAUDE.md files (`docs/prompts/01-repo-setup.md`)
+- [ ] Step 2: BLE spike on iPhone and Android (`docs/prompts/02-ble-spike.md`)
+- [ ] Step 3: Cloud server (`docs/prompts/03-server-phase1.md`)
+- [ ] Step 4: Mac app upload step (`docs/prompts/04-mac-upload.md`)
+- [ ] Step 5: Web app MVP (`docs/prompts/05-web-mvp.md`)
+- [ ] Step 6: Mobile app, only if the spike passed (`docs/prompts/06-mobile-app.md`)

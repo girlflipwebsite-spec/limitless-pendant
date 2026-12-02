@@ -334,6 +334,8 @@ All commands that talk to the device need the virtual environment active
 | `info` | Firmware version and MAC address | Read-only |
 | `explore` | Lists every service/characteristic on the device (diagnostic) | Read-only |
 | `sync` | Downloads new recordings, saves to `data/recordings/` | Read-only download |
+| `sync --capture` | Same, and also saves the raw Bluetooth traffic as a test fixture (see 7.1) | Read-only, listens only |
+| `sync --replay <fixture folder>` | Runs the sync logic on a saved fixture, no Pendant needed (see 7.1) | No (local files only) |
 | `decode <file.opus>` | Converts one recording to a playable `.wav` | No (local file only) |
 | `transcribe <YYYY-MM-DD> [--to <date>]` | Builds a transcript for one day, or a combined one for a date range | No (local files only) |
 | `combine-audio <YYYY-MM-DD> [--to <date>]` | Joins that day's (or range's) recordings into one playable `.wav` | No (local files only) |
@@ -341,6 +343,68 @@ All commands that talk to the device need the virtual environment active
 
 None of these commands can delete, reset, or reconfigure the Pendant - that
 capability doesn't exist in this tool at all (see `CLAUDE.md` Section 4).
+
+### 7.1 Capturing a test fixture
+
+A fixture is a recording of what the Pendant sent during one sync. It lets
+the developer (who has no Pendant) replay a real sync, with real fragmenting
+and timing, into the server and the phone apps. Capturing is **listening
+only**: it sends nothing extra to the Pendant and changes nothing about what
+`sync` sends.
+
+> **WARNING: a fixture contains real audio.** The Pendant hands over
+> *everything stored on it*, not just your newest recording. To stop a "test"
+> capture from quietly including your whole history, pages that an earlier
+> sync already downloaded are **not written** to the capture. So the order
+> matters:
+>
+> 1. Run a normal sync first (double-click `Sync Pendant.command`).
+> 2. Then make the scripted test recording (read the script from the test
+>    guide, nothing private) and wait 2 minutes.
+> 3. Then capture, as below.
+>
+> If no earlier sync exists the capture can't filter anything and will contain
+> everything on the Pendant; the tool prints a loud warning when that happens.
+> Only send or commit a fixture that contains nothing but the scripted test
+> recording.
+
+Capture (from the project folder, with the virtual environment active):
+
+```bash
+python -m pendant.cli sync --capture
+```
+
+or, for the launcher and the browser page, set the variable first:
+
+```bash
+PENDANT_CAPTURE=1 python -m pendant.cli sync     # same thing
+PENDANT_CAPTURE=1 python -m pendant.cli gui      # the Sync button now captures too
+```
+
+It writes `data/fixtures/<YYYYMMDD_HHMMSS>/`:
+
+| File | Contents |
+|---|---|
+| `notifications.jsonl` | every raw Bluetooth message received, `{"t_ms": ..., "hex": "..."}` per line |
+| `commands.jsonl` | which commands were sent and when (only the four allowed ones) |
+| `meta.json` | tool/Python/bleak versions, MTU, page counts. No Bluetooth address, no account data. `firmware` is `null` unless the device volunteered it, because capturing never sends extra commands |
+| `recordings/` | the recordings decoded from the captured pages |
+| `expected.json` | what a replay must produce: per recording, session, run, first timestamp, page count, byte length and SHA-256 |
+
+Replay a fixture with no Pendant and no Bluetooth:
+
+```bash
+python -m pendant.cli sync --replay data/fixtures/<folder>            # 20x speed
+python -m pendant.cli sync --replay data/fixtures/<folder> --replay-speed 1   # real time
+python -m pendant.cli sync --replay data/fixtures/<folder> --replay-speed 0   # instant
+```
+
+It runs the real sync code, writes to `data/replay_output/` (never into your
+real recordings or sync state) and ends with `REPLAY RESULT: MATCHES
+expected.json` or lists the differences.
+
+`data/` is excluded from git. To use a fixture in the mobile spike or the
+server tests, copy the folder by hand, and only if it is the scripted test.
 
 ---
 
@@ -356,6 +420,8 @@ data/
   audio_exports/               combined .wav files from `combine-audio`
   logs/                        one log file per command you've run
   sync_state.json              tracks what's already been downloaded
+  fixtures/                    test captures from `sync --capture` (contain real audio)
+  replay_output/               output of `sync --replay` (kept apart from your recordings)
   pendant_address.txt          saved automatically by `scan`
 ```
 
