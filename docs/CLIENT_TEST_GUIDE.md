@@ -10,9 +10,18 @@ Short, plain steps. Each test takes about 10 minutes of your time, plus one over
 
 ## Test A: capture a test recording (Mac)
 
-1. Tap the Pendant and read this out loud for about one minute, at normal volume: "This is a test recording for Rememo AI. Today is [say the date]. One, two, three, four, five. The quick brown fox jumps over the lazy dog." Please do not say anything private.
-2. Wait 2 minutes, then double-click `Sync Pendant.command` as usual.
-3. Send back: the folder `data/fixtures/` and the newest 3 files in `data/logs/`.
+The order matters, please follow it exactly. It keeps your older private recordings out of the file you send me.
+
+1. First, double-click `Sync Pendant.command` once, as usual, and wait until it finishes.
+2. Turn **Bluetooth off on your phone** (Settings > Bluetooth). Leave it off until step 7. This makes the Pendant save the recording on itself.
+3. Tap the Pendant and read this out loud for about one minute, at normal volume: "This is a test recording for Rememo AI. Today is [say the date]. One, two, three, four, five. The quick brown fox jumps over the lazy dog." Please do not say anything private.
+4. Wait 2 minutes.
+5. On the Mac open **Terminal**. Type `cd ` (with a space after it), then drag the project folder from Finder into the Terminal window and press Enter.
+6. Copy and paste this line into Terminal and press Enter, then wait until it finishes:
+   `source .venv/bin/activate && python -m pendant.cli sync --capture`
+   If you see a warning that says "no earlier sync was found", do not send anything. Tell me instead.
+7. Turn Bluetooth back on on your phone.
+8. Send back: only the **newest folder** inside `data/fixtures/` (right-click it > Compress), and the newest 3 files in `data/logs/`.
 
 ## Test B: Android phone
 
