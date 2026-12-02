@@ -10,3 +10,29 @@ venv/
 # client doesn't need protoc installed - do not ignore proto/pendant_pb2.py.
 
 .reference/
+
+# --- Rememo AI (multi-platform) ---
+# Secrets: only .env.example is committed
+.env
+.env.*
+!.env.example
+
+# Real recordings stay private. Anchored on purpose (see the /data/ rule above):
+# an unanchored "data/" would also hide source folders such as mobile/lib/data/.
+/data/
+
+# Tooling and build output
+node_modules/
+.next/
+build/
+.dart_tool/
+**/ios/Pods/
+**/android/.gradle/
+*.keystore
+*.jks
+
+# Local service volumes (docker compose)
+minio-data/
+pgdata/
+
+.DS_Store
