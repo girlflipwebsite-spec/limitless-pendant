@@ -1,0 +1,4 @@
+{"t_ms": 0, "type": "set_current_time"}
+{"t_ms": 10, "type": "get_device_status"}
+{"t_ms": 20, "type": "get_device_info"}
+{"t_ms": 30, "type": "download_flash_pages"}
