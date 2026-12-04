@@ -10,6 +10,7 @@ Usage:
     python -m pendant.cli transcribe <YYYY-MM-DD> [--to <date>] [--format md|txt|json]
     python -m pendant.cli combine-audio <YYYY-MM-DD> [--to <date>]
     python -m pendant.cli gui
+    python -m pendant.cli pack-fixture [--out DIR] [--reveal]
 
 Commands that talk to the device need `scan` to have been run at least
 once (it remembers the address automatically after that). `gui` opens a
@@ -320,6 +321,33 @@ def sync(capture, replay_dir, replay_speed):
                 await client.disconnect()
 
         _run_ble(run())
+
+
+@cli.command("pack-fixture")
+@click.option("--out", "out_dir", type=click.Path(file_okay=False), help="Where to put the zip (default: Desktop).")
+@click.option("--reveal", is_flag=True, help="Show the zip in Finder when done (macOS).")
+@click.option("--allow-unfiltered", is_flag=True, hidden=True)
+def pack_fixture(out_dir, reveal, allow_unfiltered):
+    """Zip the newest `sync --capture` fixture plus the newest 3 logs into one
+    file to send back. Refuses captures that are unfiltered or empty."""
+    import subprocess
+    from pathlib import Path
+
+    from .fixture_pack import PackError, pack
+
+    target = Path(out_dir) if out_dir else Path.home() / "Desktop"
+    if not target.exists() and not out_dir:
+        target = Path.home()
+    try:
+        zip_path = pack(target, allow_unfiltered=allow_unfiltered)
+    except PackError as exc:
+        raise click.ClickException(str(exc))
+    click.echo(f"Packed: {zip_path}  ({zip_path.stat().st_size / 1_000_000:.1f} MB)")
+    if reveal:
+        try:
+            subprocess.run(["open", "-R", str(zip_path)], check=False)
+        except OSError:
+            pass
 
 
 @cli.command()
