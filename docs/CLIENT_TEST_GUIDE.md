@@ -10,18 +10,13 @@ Short, plain steps. Each test takes about 10 minutes of your time, plus one over
 
 ## Test A: capture a test recording (Mac)
 
-The order matters, please follow it exactly. It keeps your older private recordings out of the file you send me.
+This one is a single double-click. It walks you through everything on screen and gives you one file to send back.
 
-1. First, double-click `Sync Pendant.command` once, as usual, and wait until it finishes.
-2. Turn **Bluetooth off on your phone** (Settings > Bluetooth). Leave it off until step 7. This makes the Pendant save the recording on itself.
-3. Tap the Pendant and read this out loud for about one minute, at normal volume: "This is a test recording for Rememo AI. Today is [say the date]. One, two, three, four, five. The quick brown fox jumps over the lazy dog." Please do not say anything private.
-4. Wait 2 minutes.
-5. On the Mac open **Terminal**. Type `cd ` (with a space after it), then drag the project folder from Finder into the Terminal window and press Enter.
-6. Copy and paste this line into Terminal and press Enter, then wait until it finishes:
-   `source .venv/bin/activate && python -m pendant.cli sync --capture`
-   If you see a warning that says "no earlier sync was found", do not send anything. Tell me instead.
-7. Turn Bluetooth back on on your phone.
-8. Send back: only the **newest folder** inside `data/fixtures/` (right-click it > Compress), and the newest 3 files in `data/logs/`.
+1. In Finder, open the project folder and double-click **`Capture Fixture.command`**.
+2. Follow what the window says. It will ask you to turn your phone's **Bluetooth off**, read a short sentence out loud (please do not say anything private), and then wait for two minutes by itself.
+3. At the end it shows a file called **`rememo-test-A-...zip`** in Finder (it is also on your Desktop). Turn your phone's Bluetooth back on and send me that one file.
+
+If the window stops with a message, take a screenshot of it and send it to me. If it says the capture is "NOT filtered" or has "no new recording", please do not send anything, just tell me.
 
 ## Test B: Android phone
 
