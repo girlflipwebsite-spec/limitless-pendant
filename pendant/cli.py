@@ -5,7 +5,7 @@ Usage:
     python -m pendant.cli status
     python -m pendant.cli info
     python -m pendant.cli explore
-    python -m pendant.cli sync [--capture] [--replay <fixture dir> [--replay-speed N]]
+    python -m pendant.cli sync [--max-minutes N] [--capture] [--replay <fixture dir> [--replay-speed N]]
     python -m pendant.cli decode <opus_file>
     python -m pendant.cli transcribe <YYYY-MM-DD> [--to <date>] [--format md|txt|json]
     python -m pendant.cli combine-audio <YYYY-MM-DD> [--to <date>]
@@ -210,6 +210,11 @@ def _print_sync_result(log, result) -> None:
             f"sessions {result.session_min}..{result.session_max}"
         )
     log.echo(f"  download stopped because: {result.stop_reason}")
+    if result.stop_reason.startswith("hit the overall"):
+        log.echo(
+            "  [!] NOT everything was downloaded. The device always restarts from its oldest "
+            "page, so run sync again with a longer limit, e.g. --max-minutes 240."
+        )
     log.echo(f"Recordings saved: {len(result.recordings_saved)}")
     for saved in result.recordings_saved:
         log.echo(
@@ -304,7 +309,13 @@ def _replay_sync(log, fixture_dir: str, speed: float) -> None:
     help="Run the sync logic against a captured fixture folder instead of a real Pendant.",
 )
 @click.option("--replay-speed", default=20.0, show_default=True, help="Replay speed factor (0 = instant).")
-def sync(capture, replay_dir, replay_speed):
+@click.option(
+    "--max-minutes",
+    type=float,
+    default=None,
+    help="Longest a download may take (default 240). A full device takes about 95 minutes.",
+)
+def sync(capture, replay_dir, replay_speed, max_minutes):
     """Download all NEW recordings from the device and save them locally,
     organized by date. Never deletes anything from the device."""
     if replay_dir and capture:
@@ -327,7 +338,7 @@ def sync(capture, replay_dir, replay_speed):
                     recorder = start_capture(client, sync_state, log.echo)
                 await _best_effort_sync_time(client, log)
 
-                result = await client.sync_recordings(sync_state)
+                result = await client.sync_recordings(sync_state, max_minutes=max_minutes)
                 _print_sync_result(log, result)
             finally:
                 if recorder is not None:
