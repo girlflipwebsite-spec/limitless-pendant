@@ -523,7 +523,7 @@ def free_storage_cmd(offline, decode, delete_count):
     if result.stopped_reason:
         log_line(f"STOPPED after {result.deleted} page(s): {result.stopped_reason}")
         sys.exit(1)
-    before, after = result.before, result.after
+    before, after = result.before, result.after or result.before
     log_line(f"Deleted {result.deleted} page(s).")
     log_line(f"  free pages: {before['free']} -> {after['free']}")
     log_line(f"  oldest: {before['oldest']} -> {after['oldest']}, newest: {before['newest']} -> {after['newest']}")
