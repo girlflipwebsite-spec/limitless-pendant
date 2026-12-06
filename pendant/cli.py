@@ -11,6 +11,7 @@ Usage:
     python -m pendant.cli combine-audio <YYYY-MM-DD> [--to <date>]
     python -m pendant.cli gui
     python -m pendant.cli pack-fixture [--out DIR] [--reveal]
+    python -m pendant.cli verify-backup [--no-decode]
 
 Commands that talk to the device need `scan` to have been run at least
 once (it remembers the address automatically after that). `gui` opens a
@@ -362,6 +363,28 @@ def decode(input_file, output_file):
 
     stats = decode_opus_file(input_file, output_file)
     click.echo(f"Decoded {stats.frame_count} frames, {stats.duration_sec:.1f}s -> {output_file}")
+
+
+@cli.command("verify-backup")
+@click.option(
+    "--decode/--no-decode",
+    default=True,
+    show_default=True,
+    help="Also decode each saved recording to prove it contains real audio (needs libopus).",
+)
+def verify_backup_cmd(decode):
+    """Check that every downloaded page is safely saved on this computer.
+
+    Read-only: talks to no device, changes nothing, deletes nothing. Exit
+    status is 1 if the backup is not proven complete."""
+    from .backup_check import verify_backup
+
+    report = verify_backup(decode=decode, log=click.echo)
+    click.echo("")
+    for line in report.summary_lines():
+        click.echo(line)
+    if not report.ok:
+        sys.exit(1)
 
 
 @cli.command("combine-audio")

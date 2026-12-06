@@ -62,5 +62,16 @@ class SyncState:
     def mark_seen(self, key: PageKey) -> None:
         self._seen_pages.add(key.as_str())
 
+    def keys(self) -> list[PageKey]:
+        """Every page key remembered so far (read-only view for verification)."""
+        result = []
+        for raw in self._seen_pages:
+            try:
+                session, run, seq = (int(part) for part in raw.split(":"))
+            except ValueError:
+                continue
+            result.append(PageKey(session, run, seq))
+        return result
+
     def __len__(self) -> int:
         return len(self._seen_pages)

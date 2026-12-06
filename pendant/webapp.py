@@ -80,6 +80,22 @@ PAGE = """<!doctype html>
 </div>
 
 <div class="card">
+  <h2>Pendant storage</h2>
+  <p>Sync only <b>copies</b> recordings to this computer. It never deletes anything from the Pendant,
+  so the Pendant's storage does not free up by itself. First, check that your copy is complete:</p>
+  <button id="backupBtn" onclick="runBackupCheck()">Check my backup</button>
+  <div id="backupStatus" class="status"></div>
+  <pre id="backupLog" class="log"></pre>
+  <div class="row">
+    <button id="freeBtn" disabled title="Not available yet">Free Pendant storage</button>
+  </div>
+  <p class="dates">Not available yet. Deleting recordings from the Pendant is permanent and the device
+  cannot be replaced, so this stays switched off until the owner has approved it
+  (see CLAUDE.md Sections 4 and 9). When it is approved, it will only ever delete recordings that
+  the backup check above has confirmed are safely saved here.</p>
+</div>
+
+<div class="card">
   <h2>Export transcript</h2>
   <p>Pick a date, or a date range for a whole week/month combined.</p>
   <div class="row">
@@ -179,6 +195,24 @@ function runSync() {
   }).catch(() => { enable(); statusEl.className = 'status err'; statusEl.textContent = LOST; });
 }
 
+function runBackupCheck() {
+  const btn = document.getElementById('backupBtn');
+  const statusEl = document.getElementById('backupStatus');
+  const logEl = document.getElementById('backupLog');
+  btn.disabled = true;
+  showLog(logEl, []);
+  statusEl.className = 'status';
+  statusEl.textContent = 'Checking...';
+  const enable = () => { btn.disabled = false; };
+  getJson('/backup/check', { method: 'POST' }).then(data => {
+    poll(data.job_id, statusEl, logEl, (el, result) => {
+      enable();
+      el.className = result.ok ? 'status ok' : 'status err';
+      el.textContent = result.lines.join('\\n');
+    }, enable);
+  }).catch(() => { enable(); statusEl.className = 'status err'; statusEl.textContent = LOST; });
+}
+
 function runExport(kind) {
   const prefix = kind === 'transcript' ? 't_' : 'a_';
   const statusEl = document.getElementById(kind + 'Status');
@@ -265,6 +299,26 @@ def sync_route():
             raise RuntimeError(help_text) from exc
 
     job_id, started_new = start_job(task, key="sync", params={})
+    return _job_response(job_id, started_new)
+
+
+@app.route("/backup/check", methods=["POST"])
+def backup_check_route():
+    """Read-only: proves every downloaded page is saved intact on this
+    computer. Touches no device and deletes nothing."""
+    def task(job: Job) -> dict:
+        from .backup_check import verify_backup
+
+        report = verify_backup(decode=True, log=job.log_line)
+        return {
+            "ok": report.ok,
+            "lines": report.summary_lines(),
+            "recordings_verified": len(report.verified_groups),
+            "recordings_with_problems": len(report.problem_groups),
+            "pages_verified": report.pages_verified,
+        }
+
+    job_id, started_new = start_job(task, key="backup-check", params={})
     return _job_response(job_id, started_new)
 
 
