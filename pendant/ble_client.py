@@ -67,6 +67,12 @@ class SyncResult:
     pages_already_seen: int = 0
     recordings_saved: list[dict] = field(default_factory=list)
     any_encrypted: bool = False
+    # Diagnostics: why the download ended and what range the device sent.
+    stop_reason: str = "unknown"
+    index_min: Optional[int] = None
+    index_max: Optional[int] = None
+    session_min: Optional[int] = None
+    session_max: Optional[int] = None
 
 
 class PendantClient:
@@ -293,6 +299,7 @@ class PendantClient:
         loop = asyncio.get_event_loop()
         start = loop.time()
         next_progress = 500
+        stop_reason = "unknown"
         while True:
             await asyncio.sleep(0.5)
             now = loop.time()
@@ -302,18 +309,28 @@ class PendantClient:
                 next_progress += 500
             if count and self._last_page_at is not None:
                 if now - self._last_page_at > self.download_idle_timeout:
+                    stop_reason = (
+                        f"no new page for {self.download_idle_timeout:.0f}s (device finished or paused)"
+                    )
                     break
             elif now - start > self.download_first_page_timeout:
                 self._log("  [warn] no pages received from the device")
+                stop_reason = "no page ever arrived"
                 break
             if now - start > self.download_max_total:
                 self._log("  [warn] download hit the overall time limit; run sync again to continue")
+                stop_reason = f"hit the overall {self.download_max_total:.0f}s time limit"
                 break
 
         self._downloading = False
         self._log(f"Download finished: {len(self._download_pages)} pages in {int(loop.time() - start)}s")
 
-        result = SyncResult(pages_received=len(self._download_pages))
+        result = SyncResult(pages_received=len(self._download_pages), stop_reason=stop_reason)
+        if self._download_pages:
+            indices = [p.index for p in self._download_pages]
+            sessions = [p.session for p in self._download_pages]
+            result.index_min, result.index_max = min(indices), max(indices)
+            result.session_min, result.session_max = min(sessions), max(sessions)
         assembler = RecordingAssembler()
         downloaded_at = datetime.now()
 
