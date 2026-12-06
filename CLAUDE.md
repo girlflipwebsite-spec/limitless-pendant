@@ -348,6 +348,8 @@ Mac, iOS and Android apps are thin: BLE, a local queue, upload. Decoding, transc
 - No Limitless branding: no name, logo or copied assets anywhere in Rememo AI.
 - Audio and transcripts are private: private storage bucket, signed URLs, TLS, per-user isolation. Real recordings (`data/`) and secrets (`.env`) are never committed or pasted into prompts.
 
+**Freeing a full Pendant (Section 9 decision, staged, NOT yet implemented beyond a dry run):** the client says the red Pendant may be erased, but no delete command exists in this codebase and none is in `ALLOWED_COMMANDS`. Done so far, read-only: sync records which device page index held which page (`pendant/page_index.py`, `data/page_index.json`, indexes claimed by two different pages are never trusted), and `python -m pendant.cli free-storage` is a DRY RUN that lists which device pages are provably safe on this computer (`pendant/free_storage.py`). Any real delete step still needs: a fresh full sync to build the page map, a clean `verify-backup`, a separate command with typed confirmation, deleting exactly ONE page first and confirming `free` rises and indexes stay stable, then small batches. Never `ClearPendantStorage`, never factory reset. Do not build or send it without the user's explicit go-ahead for that stage.
+
 ### Phase status
 
 - [x] Step 1: Repo structure and CLAUDE.md files (`docs/prompts/01-repo-setup.md`)

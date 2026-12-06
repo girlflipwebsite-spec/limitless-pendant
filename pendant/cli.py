@@ -12,6 +12,7 @@ Usage:
     python -m pendant.cli gui
     python -m pendant.cli pack-fixture [--out DIR] [--reveal]
     python -m pendant.cli verify-backup [--no-decode]
+    python -m pendant.cli free-storage [--offline]   (dry run only, changes nothing)
 
 Commands that talk to the device need `scan` to have been run at least
 once (it remembers the address automatically after that). `gui` opens a
@@ -26,6 +27,7 @@ import click
 
 from .ble_client import PendantClient, resolve_pendant_address, scan_for_pendants
 from .ble_errors import friendly_ble_error
+from . import config
 from .config import get_pendant_address, save_pendant_address
 from .logging_utils import SessionLog
 from .sync_state import SyncState
@@ -409,6 +411,46 @@ def verify_backup_cmd(decode):
         click.echo(line)
     if not report.ok:
         sys.exit(1)
+
+
+@cli.command("free-storage")
+@click.option(
+    "--offline",
+    is_flag=True,
+    help="Do not connect to the Pendant; plan from the saved page map only.",
+)
+@click.option("--decode/--no-decode", default=False, show_default=True,
+              help="Also decode every saved recording first (slower).")
+def free_storage_cmd(offline, decode):
+    """DRY RUN: show which Pendant pages are provably safe on this computer.
+
+    Only reads: it may ask the Pendant for its status, nothing else. It does
+    NOT delete or erase anything from the Pendant and has no option to."""
+    from .backup_check import verify_backup
+    from .free_storage import plan_free_storage
+    from .page_index import PageIndexMap
+
+    report = verify_backup(decode=decode, log=click.echo)
+    state = SyncState()
+    page_map = PageIndexMap(config.SYNC_STATE_PATH.with_name("page_index.json"))
+
+    device_pages = None
+    if not offline:
+        with SessionLog("free_storage") as log:
+            async def run():
+                client = await _connected_client(log)
+                try:
+                    await _best_effort_sync_time(client, log)
+                    return (await client.get_status()).get("storage_pages")
+                finally:
+                    await client.disconnect()
+
+            device_pages = _run_ble(run())
+
+    plan = plan_free_storage(report, state, page_map, device_pages)
+    click.echo("")
+    for line in plan.summary_lines():
+        click.echo(line)
 
 
 @cli.command("combine-audio")

@@ -27,6 +27,7 @@ from .config import (
     get_pendant_address,
     save_pendant_address,
 )
+from .page_index import PageIndexMap
 from .protocol import PendantProtocol
 from .sync_state import SyncState
 
@@ -279,6 +280,7 @@ class PendantClient:
         recordings_dir: Optional[Path] = None,
         max_minutes: Optional[float] = None,
         save_every_pages: int = 2000,
+        page_index: Optional[PageIndexMap] = None,
     ) -> SyncResult:
         """Download all flash pages currently on the device, save any new
         recordings to disk organized by date, and update sync_state so
@@ -293,6 +295,11 @@ class PendantClient:
         # falsy and `or` would silently swap it for the real data/sync_state.json.
         if sync_state is None:
             sync_state = SyncState()
+        # Which device page index held which page: pure bookkeeping, kept next
+        # to the sync state (see pendant/page_index.py).
+        if page_index is None:
+            page_index = PageIndexMap(sync_state.path.with_name("page_index.json"))
+        page_index.begin_download()
         self._download_pages = []
         self._last_page_at = None
 
@@ -322,6 +329,7 @@ class PendantClient:
                 return
             assembler = RecordingAssembler()
             for page in pages[processed:end]:
+                page_index.record(page.index, page.key, self.address)
                 if sync_state.is_new(page.key):
                     result.pages_new += 1
                     assembler.add_page(page)
@@ -336,6 +344,7 @@ class PendantClient:
                     result.any_encrypted = True
             sync_state.last_sync_iso = downloaded_at.isoformat()
             sync_state.save()
+            page_index.save()
             processed = end
 
         # Wait for the first page, then keep waiting until pages stop
