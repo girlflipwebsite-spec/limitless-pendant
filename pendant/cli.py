@@ -424,10 +424,10 @@ def verify_backup_cmd(decode):
 @click.option(
     "--delete",
     "delete_count",
-    type=click.IntRange(min=1),
+    type=str,
     default=None,
-    help="DESTRUCTIVE: permanently delete this many of the Pendant's OLDEST pages. "
-    "Start with --delete 1. Asks you to type ERASE first.",
+    help="DESTRUCTIVE: permanently delete this many of the Pendant's OLDEST pages, or "
+    "'all' for every page already backed up. Asks you to type ERASE first.",
 )
 def free_storage_cmd(offline, decode, delete_count):
     """Show which Pendant pages are provably safe on this computer (dry run),
@@ -439,6 +439,13 @@ def free_storage_cmd(offline, decode, delete_count):
     from .free_storage import plan_free_storage
     from .page_index import PageIndexMap
 
+    if delete_count is not None:
+        if delete_count.strip().lower() == "all":
+            delete_count = "all"
+        elif delete_count.isdigit() and int(delete_count) >= 1:
+            delete_count = int(delete_count)
+        else:
+            raise click.UsageError("--delete takes a whole number (1 or more) or the word all")
     if delete_count is not None and offline:
         raise click.UsageError("--delete needs the Pendant, so it cannot be used with --offline")
 
@@ -470,7 +477,7 @@ def free_storage_cmd(offline, decode, delete_count):
     from .erase_pages import MAX_BATCH, delete_oldest_pages, empty_page_count
     from .protocol import ERASE_CONFIRMATION
 
-    if delete_count > MAX_BATCH:
+    if delete_count != "all" and delete_count > MAX_BATCH:
         raise click.UsageError(f"--delete is limited to {MAX_BATCH} pages per run")
 
     click.echo("")
@@ -480,7 +487,10 @@ def free_storage_cmd(offline, decode, delete_count):
     if empties:
         click.echo(f"({empties} downloaded pages hold no audio at all; they may be deleted too.)")
     click.echo("")
-    click.echo(f"This will PERMANENTLY delete {delete_count} page(s) from the Pendant. This cannot be undone.")
+    what = (
+        f"every page already backed up here (up to {len(state)})" if delete_count == "all" else f"{delete_count} page(s)"
+    )
+    click.echo(f"This will PERMANENTLY delete {what} from the Pendant. This cannot be undone.")
     typed = click.prompt(f"Type {ERASE_CONFIRMATION} to continue, anything else cancels", default="", show_default=False)
     if typed.strip() != ERASE_CONFIRMATION:
         raise click.ClickException("Cancelled. Nothing was deleted.")
@@ -492,7 +502,7 @@ def free_storage_cmd(offline, decode, delete_count):
                 await _best_effort_sync_time(client, log)
                 return await delete_oldest_pages(
                     client,
-                    delete_count,
+                    None if delete_count == "all" else delete_count,
                     report=report,
                     sync_state=state,
                     proof_path=config.DATA_DIR / "erase_proof.json",
