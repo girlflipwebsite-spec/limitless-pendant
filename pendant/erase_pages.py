@@ -114,8 +114,25 @@ def check_preconditions(
     return problems
 
 
+STATUS_RETRIES = 4
+STATUS_RETRY_WAIT_SEC = 3.0
+
+
 async def _status_pages(client) -> Optional[dict]:
     return (await client.get_status()).get("storage_pages")
+
+
+async def _status_pages_patiently(client, log: Callable[[str], None]) -> Optional[dict]:
+    """Like _status_pages, but a status request the device never answers is
+    retried a few times (the device can be busy right after a burst of
+    deletes). Returns None if it still does not answer."""
+    for attempt in range(1, STATUS_RETRIES + 1):
+        try:
+            return await _status_pages(client)
+        except asyncio.TimeoutError:
+            log(f"  [warn] the Pendant did not answer a status request (try {attempt} of {STATUS_RETRIES})")
+            await asyncio.sleep(STATUS_RETRY_WAIT_SEC)
+    return None
 
 
 async def delete_oldest_pages(
@@ -134,7 +151,7 @@ async def delete_oldest_pages(
     page that is already backed up (up to the remembered-download count)."""
     result = EraseResult()
     proof = _read_proof(proof_path)
-    before = await _status_pages(client)
+    before = await _status_pages_patiently(client, log)
     result.before = before
     if count is None:
         count = max(0, len(sync_state) - int(before["oldest"])) if before else 0
@@ -164,18 +181,28 @@ async def delete_oldest_pages(
         after = None
         deadline = asyncio.get_event_loop().time() + settle_timeout
         while True:
-            after = await _status_pages(client)
-            if after is not None and after["oldest"] >= expected_oldest:
+            after = await _status_pages_patiently(client, log)
+            if after is None:
+                break
+            if after["oldest"] >= expected_oldest:
                 break
             if asyncio.get_event_loop().time() > deadline:
                 break
             await asyncio.sleep(0.5)
 
+        if after is None:
+            result.deleted = sent
+            result.stopped_reason = (
+                f"the Pendant stopped answering after page {index} was sent for deletion "
+                f"(about {sent} sent). Nothing else was deleted. Check the Pendant is close and awake, "
+                f"run `status` to see where it is, then run this again: it continues from the oldest page."
+            )
+            break
         result.after = after
-        if after is None or after["oldest"] != expected_oldest:
+        if after["oldest"] != expected_oldest:
             result.stopped_reason = (
                 f"after deleting page {index} the Pendant's oldest page was "
-                f"{None if after is None else after['oldest']}, expected {expected_oldest}. Stopped."
+                f"{after['oldest']}, expected {expected_oldest}. Stopped."
             )
             break
         if after["newest"] < start_newest:

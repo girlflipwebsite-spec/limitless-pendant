@@ -280,3 +280,39 @@ def test_a_dropped_delete_is_caught_at_the_next_check_and_nothing_unbacked_is_to
     result = delete(tmp_path, client, 40, state=state)
     assert not result.ok and "oldest page was" in result.stopped_reason
     assert max(client.deleted) < 60  # never beyond the backed-up range
+
+
+# --- a device that sometimes does not answer a status request -----------------
+class FlakyClient(FakeClient):
+    def __init__(self, *a, silent_for=0, **kw):
+        super().__init__(*a, **kw)
+        self.silent_for = silent_for  # next N status requests time out
+        self.armed = False
+
+    async def delete_page(self, index, confirm):
+        self.armed = True
+        await super().delete_page(index, confirm)
+
+    async def get_status(self):
+        if self.armed and self.silent_for > 0:
+            self.silent_for -= 1
+            raise asyncio.TimeoutError()
+        return await super().get_status()
+
+
+@pytest.fixture
+def fast_retries(monkeypatch):
+    monkeypatch.setattr(erase_pages, "STATUS_RETRY_WAIT_SEC", 0.0)
+
+
+def test_a_status_request_that_times_out_is_retried(tmp_path, fast_retries):
+    client = FlakyClient(total=200, used=60, silent_for=2)
+    result = delete(tmp_path, client, 1, state=make_state(tmp_path, pages=60))
+    assert result.ok and client.pages["oldest"] == 1
+
+
+def test_a_device_that_goes_silent_stops_cleanly_instead_of_crashing(tmp_path, fast_retries):
+    client = FlakyClient(total=200, used=60, silent_for=99)
+    result = delete(tmp_path, client, 1, state=make_state(tmp_path, pages=60))
+    assert not result.ok and "stopped answering" in result.stopped_reason
+    assert client.deleted == [0]  # nothing else was sent
