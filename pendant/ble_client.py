@@ -46,7 +46,7 @@ READ_TIMEOUT_SEC = 10.0
 # only cap total time as a safety net.
 DOWNLOAD_IDLE_TIMEOUT_SEC = 30.0
 DOWNLOAD_FIRST_PAGE_TIMEOUT_SEC = 60.0
-DOWNLOAD_MAX_TOTAL_SEC = 1800.0
+DOWNLOAD_MAX_TOTAL_SEC = 4 * 3600.0  # a full 95k-page device takes ~95 min at ~17 pages/s
 CONNECT_SCAN_TIMEOUT_SEC = 10.0
 COMMAND_RESPONSE_TIMEOUT_SEC = 15.0
 
@@ -277,12 +277,18 @@ class PendantClient:
         self,
         sync_state: Optional[SyncState] = None,
         recordings_dir: Optional[Path] = None,
+        max_minutes: Optional[float] = None,
+        save_every_pages: int = 2000,
     ) -> SyncResult:
         """Download all flash pages currently on the device, save any new
         recordings to disk organized by date, and update sync_state so
         already-downloaded pages aren't re-saved next time. `recordings_dir`
         overrides where recordings are written (used by sync --replay so
-        replays never touch the real data/recordings folder)."""
+        replays never touch the real data/recordings folder). `max_minutes`
+        overrides the overall download time limit. Finished recordings and the
+        sync state are saved every `save_every_pages` pages DURING the
+        download, so a long download that is interrupted (disconnect, crash,
+        Ctrl+C) keeps everything received so far."""
         # `is None`, not `or`: SyncState defines __len__, so an EMPTY state is
         # falsy and `or` would silently swap it for the real data/sync_state.json.
         if sync_state is None:
@@ -294,65 +300,94 @@ class PendantClient:
         self._downloading = True
         await self._send("download_flash_pages", batch=True, realtime=False)
 
+        if max_minutes is not None:
+            self.download_max_total = max_minutes * 60
+
+        result = SyncResult()
+        downloaded_at = datetime.now()
+        processed = 0
+
+        def flush(final: bool) -> None:
+            """Save the pages received so far. Unless `final`, the newest
+            (session, run) group is held back: it may still be arriving, and
+            a recording must not be split across two files mid-download."""
+            nonlocal processed
+            pages = self._download_pages
+            end = len(pages)
+            if not final and end:
+                last_group = (pages[-1].session, pages[-1].run)
+                while end > processed and (pages[end - 1].session, pages[end - 1].run) == last_group:
+                    end -= 1
+            if end <= processed:
+                return
+            assembler = RecordingAssembler()
+            for page in pages[processed:end]:
+                if sync_state.is_new(page.key):
+                    result.pages_new += 1
+                    assembler.add_page(page)
+                    sync_state.mark_seen(page.key)
+                else:
+                    result.pages_already_seen += 1
+            save_kwargs = {} if recordings_dir is None else {"base_dir": recordings_dir}
+            for recording in assembler.finish():
+                saved = save_recording(recording, downloaded_at=downloaded_at, **save_kwargs)
+                result.recordings_saved.append(saved)
+                if saved["is_encrypted"]:
+                    result.any_encrypted = True
+            sync_state.last_sync_iso = downloaded_at.isoformat()
+            sync_state.save()
+            processed = end
+
         # Wait for the first page, then keep waiting until pages stop
         # arriving for DOWNLOAD_IDLE_TIMEOUT_SEC (see module docstring).
         loop = asyncio.get_event_loop()
         start = loop.time()
         next_progress = 500
-        stop_reason = "unknown"
-        while True:
-            await asyncio.sleep(0.5)
-            now = loop.time()
-            count = len(self._download_pages)
-            if count >= next_progress:
-                self._log(f"  ...{count} pages received so far ({int(now - start)}s)")
-                next_progress += 500
-            if count and self._last_page_at is not None:
-                if now - self._last_page_at > self.download_idle_timeout:
-                    stop_reason = (
-                        f"no new page for {self.download_idle_timeout:.0f}s (device finished or paused)"
-                    )
+        last_flush_count = 0
+        stop_reason = "interrupted before the download finished"
+        try:
+            while True:
+                await asyncio.sleep(0.5)
+                now = loop.time()
+                count = len(self._download_pages)
+                if count >= next_progress:
+                    self._log(f"  ...{count} pages received so far ({int(now - start)}s)")
+                    next_progress += 500
+                if count - last_flush_count >= save_every_pages:
+                    flush(final=False)
+                    last_flush_count = count
+                    self._log(f"  ...saved so far: {processed} pages processed, {len(sync_state)} remembered")
+                if count and self._last_page_at is not None:
+                    if now - self._last_page_at > self.download_idle_timeout:
+                        stop_reason = (
+                            f"no new page for {self.download_idle_timeout:.0f}s (device finished or paused)"
+                        )
+                        break
+                elif now - start > self.download_first_page_timeout:
+                    self._log("  [warn] no pages received from the device")
+                    stop_reason = "no page ever arrived"
                     break
-            elif now - start > self.download_first_page_timeout:
-                self._log("  [warn] no pages received from the device")
-                stop_reason = "no page ever arrived"
-                break
-            if now - start > self.download_max_total:
-                self._log("  [warn] download hit the overall time limit; run sync again to continue")
-                stop_reason = f"hit the overall {self.download_max_total:.0f}s time limit"
-                break
+                if now - start > self.download_max_total:
+                    self._log(
+                        "  [warn] download hit the overall time limit; the device restarts from its "
+                        "oldest page every time, so use a longer --max-minutes to get the rest"
+                    )
+                    stop_reason = f"hit the overall {self.download_max_total:.0f}s time limit"
+                    break
+        finally:
+            self._downloading = False
+            # Even if interrupted, keep every page received so far.
+            flush(final=True)
 
-        self._downloading = False
         self._log(f"Download finished: {len(self._download_pages)} pages in {int(loop.time() - start)}s")
 
-        result = SyncResult(pages_received=len(self._download_pages), stop_reason=stop_reason)
+        result.pages_received = len(self._download_pages)
+        result.stop_reason = stop_reason
         if self._download_pages:
             indices = [p.index for p in self._download_pages]
             sessions = [p.session for p in self._download_pages]
             result.index_min, result.index_max = min(indices), max(indices)
             result.session_min, result.session_max = min(sessions), max(sessions)
-        assembler = RecordingAssembler()
-        downloaded_at = datetime.now()
-
-        for page in self._download_pages:
-            if sync_state.is_new(page.key):
-                result.pages_new += 1
-                assembler.add_page(page)
-                sync_state.mark_seen(page.key)
-            else:
-                result.pages_already_seen += 1
-
-        for recording in assembler.finish():
-            if recordings_dir is not None:
-                saved = save_recording(recording, base_dir=recordings_dir, downloaded_at=downloaded_at)
-            else:
-                saved = save_recording(recording, downloaded_at=downloaded_at)
-            result.recordings_saved.append(saved)
-            if saved["is_encrypted"]:
-                result.any_encrypted = True
-
-        sync_state.last_sync_iso = downloaded_at.isoformat()
-        sync_state.save()
 
         if self.capture is not None:
             try:
