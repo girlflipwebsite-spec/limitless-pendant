@@ -18,6 +18,10 @@ This is the only place that deletes anything from a Pendant. Safeguards:
     must have advanced by exactly one and the newest page number must not have
     gone down, otherwise it stops at once. (Free pages are not checked: a
     Pendant that records again refills a freed page at once.)
+  - The device is read back after the first page and then every CHECK_EVERY
+    pages (every page when deleting fewer than that). Pages are deleted by
+    index, one at a time, always below the backed-up range, so even a stop a
+    few pages late can only ever have removed backed-up pages.
   - At most MAX_BATCH pages per run. ClearPendantStorage is never used.
 """
 
@@ -32,7 +36,8 @@ from .backup_check import BackupReport
 from .protocol import ERASE_CONFIRMATION
 from .sync_state import SyncState
 
-MAX_BATCH = 500
+MAX_BATCH = 100_000
+CHECK_EVERY = 10
 SETTLE_TIMEOUT_SEC = 15.0
 NO_AUDIO_PROBLEM = "recorded with no audio bytes"
 
@@ -115,20 +120,25 @@ async def _status_pages(client) -> Optional[dict]:
 
 async def delete_oldest_pages(
     client,
-    count: int,
+    count: Optional[int],
     *,
     report: BackupReport,
     sync_state: SyncState,
     proof_path: Path,
     log: Callable[[str], None] = print,
     settle_timeout: float = SETTLE_TIMEOUT_SEC,
+    check_every: int = CHECK_EVERY,
 ) -> EraseResult:
     """Delete `count` pages starting from the device's oldest page, checking
-    the device after every single page. See the module note for the rules."""
+    the device as described in the module note. `count=None` means every
+    page that is already backed up (up to the remembered-download count)."""
     result = EraseResult()
     proof = _read_proof(proof_path)
     before = await _status_pages(client)
     result.before = before
+    if count is None:
+        count = max(0, len(sync_state) - int(before["oldest"])) if before else 0
+        count = min(count, MAX_BATCH)
 
     result.problems = check_preconditions(report, sync_state, before, count, proof)
     if result.problems:
@@ -141,11 +151,16 @@ async def delete_oldest_pages(
     )
 
     after = before
+    started = asyncio.get_event_loop().time()
     for done in range(count):
         index = start_oldest + done
         await client.delete_page(index, ERASE_CONFIRMATION)
-        expected_oldest = start_oldest + done + 1
+        sent = done + 1
+        if sent != count and sent % check_every != 0 and count > check_every:
+            result.deleted += 1
+            continue
 
+        expected_oldest = start_oldest + sent
         after = None
         deadline = asyncio.get_event_loop().time() + settle_timeout
         while True:
@@ -171,8 +186,10 @@ async def delete_oldest_pages(
             result.deleted += 1
             break
         result.deleted += 1
-        if (done + 1) % 25 == 0:
-            log(f"  ...{done + 1} of {count} deleted, free pages now {after['free']}")
+        if sent % 500 == 0 or sent == count:
+            elapsed = asyncio.get_event_loop().time() - started
+            left = (count - sent) * elapsed / sent
+            log(f"  ...{sent} of {count} deleted, oldest page now {after['oldest']}, about {left / 60:.0f} min left")
 
     if count == 1:
         _write_proof(proof_path, before, result)

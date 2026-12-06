@@ -234,3 +234,49 @@ def test_only_the_erase_module_and_client_can_reach_the_delete_builder():
     for p in root.glob("*.py"):
         text = p.read_text()
         assert "clear_pendant_storage.CopyFrom" not in text and "factory_reset_pendant.CopyFrom" not in text
+
+
+# --- big batches: checked every few pages, "all" stops at the backed-up range ---
+class CountingClient(FakeClient):
+    def __init__(self, *a, drop_index=None, **kw):
+        super().__init__(*a, **kw)
+        self.status_calls = 0
+        self.drop_index = drop_index
+
+    async def get_status(self):
+        self.status_calls += 1
+        return await super().get_status()
+
+    async def delete_page(self, index, confirm):
+        if index == self.drop_index:
+            self.deleted.append(index)  # sent, but the device ignored it
+            return
+        await super().delete_page(index, confirm)
+
+
+def test_big_batch_checks_the_device_only_every_few_pages(tmp_path):
+    client = CountingClient(total=200, used=60, behaviour="works")
+    assert delete(tmp_path, client, 1, state=make_state(tmp_path, pages=60)).ok
+    before = client.status_calls
+    result = delete(tmp_path, client, 50, state=make_state(tmp_path, pages=60))
+    assert result.ok and result.deleted == 50 and client.pages["oldest"] == 51
+    assert client.status_calls - before < 50  # one up-front read + one every 10 pages
+
+
+def test_all_deletes_every_backed_up_page_and_nothing_newer(tmp_path):
+    client = FakeClient(total=60, used=30, behaviour="refills")
+    state = make_state(tmp_path, pages=20)  # only pages 0..19 are backed up
+    assert delete(tmp_path, client, 1, state=state).ok
+    result = delete(tmp_path, client, None, state=state)
+    assert result.ok
+    assert client.deleted == list(range(20))  # stops exactly at the backed-up edge
+    assert client.pages["oldest"] == 20
+
+
+def test_a_dropped_delete_is_caught_at_the_next_check_and_nothing_unbacked_is_touched(tmp_path):
+    client = CountingClient(total=200, used=60, behaviour="works", drop_index=14)
+    state = make_state(tmp_path, pages=60)
+    assert delete(tmp_path, client, 1, state=state).ok
+    result = delete(tmp_path, client, 40, state=state)
+    assert not result.ok and "oldest page was" in result.stopped_reason
+    assert max(client.deleted) < 60  # never beyond the backed-up range
