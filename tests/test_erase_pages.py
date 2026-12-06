@@ -273,12 +273,12 @@ def test_all_deletes_every_backed_up_page_and_nothing_newer(tmp_path):
     assert client.pages["oldest"] == 20
 
 
-def test_a_dropped_delete_is_caught_at_the_next_check_and_nothing_unbacked_is_touched(tmp_path):
+def test_a_dropped_delete_is_caught_at_the_next_check_and_redone_from_the_real_oldest(tmp_path):
     client = CountingClient(total=200, used=60, behaviour="works", drop_index=14)
     state = make_state(tmp_path, pages=60)
     assert delete(tmp_path, client, 1, state=state).ok
     result = delete(tmp_path, client, 40, state=state)
-    assert not result.ok and "oldest page was" in result.stopped_reason
+    assert result.ok and client.pages["oldest"] == 41
     assert max(client.deleted) < 60  # never beyond the backed-up range
 
 
@@ -379,3 +379,27 @@ def test_a_dropped_link_that_cannot_reconnect_stops_cleanly(tmp_path, fast_recon
     result = delete(tmp_path, client, 30, state=make_state(tmp_path, pages=60))
     assert not result.ok and "lost the connection" in result.stopped_reason
     assert client.pages["oldest"] == 5
+
+
+class PartialClient(FakeClient):
+    """Applies only some of the deletes sent in one burst, once (like a busy
+    device or a dropped link losing queued writes)."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.lost_once = False
+
+    async def delete_page(self, index, confirm):
+        if index in (14, 15, 16, 17) and not self.lost_once:
+            if index == 17:
+                self.lost_once = True
+            return  # silently not applied
+        await super().delete_page(index, confirm)
+
+
+def test_a_device_that_applied_only_some_deletes_is_continued_from_its_real_oldest(tmp_path):
+    client = PartialClient(total=200, used=60)
+    (tmp_path / "erase_proof.json").write_text('{"ok": true}')
+    result = delete(tmp_path, client, 30, state=make_state(tmp_path, pages=60))
+    assert result.ok, result.stopped_reason
+    assert client.pages["oldest"] == 30
