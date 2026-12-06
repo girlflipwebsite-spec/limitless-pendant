@@ -517,6 +517,12 @@ def free_storage_cmd(offline, decode, delete_count):
     log_line(f"Deleted {result.deleted} page(s).")
     log_line(f"  free pages: {before['free']} -> {after['free']}")
     log_line(f"  oldest: {before['oldest']} -> {after['oldest']}, newest: {before['newest']} -> {after['newest']}")
+    new_pages = after['newest'] - before['newest']
+    if new_pages > 0:
+        log_line(
+            f"  The Pendant recorded {new_pages} NEW page(s) into the freed space meanwhile. "
+            f"That is normal: it is recording again. Run Sync later to back them up."
+        )
 
 
 @cli.command("combine-audio")

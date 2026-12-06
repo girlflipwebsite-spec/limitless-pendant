@@ -14,7 +14,9 @@ from pendant.sync_state import PageKey, SyncState
 
 
 class FakeClient:
-    """Stands in for PendantClient. behaviour: works | ignores | shifts | lag."""
+    """Stands in for PendantClient. behaviour: works | refills | ignores | shifts | lag.
+    "refills" is the real red Pendant: it records again at once, so every freed
+    page is taken by a new one (free stays 0, newest grows)."""
 
     def __init__(self, total=100, used=10, behaviour="works"):
         self.pages = {"total": total, "free": total - used, "oldest": 0, "newest": used, "session": 5}
@@ -36,6 +38,9 @@ class FakeClient:
         if self.behaviour == "works":
             self.pages["free"] += 1
             self.pages["oldest"] += 1
+        elif self.behaviour == "refills":
+            self.pages["oldest"] += 1
+            self.pages["newest"] += 1
         elif self.behaviour == "shifts":
             self.pages["free"] += 1
             self.pages["newest"] -= 1
@@ -69,7 +74,7 @@ def delete(tmp_path, client, count, report=None, state=None):
             client,
             count,
             report=report or make_report(),
-            sync_state=state or make_state(tmp_path),
+            sync_state=state if state is not None else make_state(tmp_path),
             proof_path=tmp_path / "erase_proof.json",
             log=lambda m: None,
             settle_timeout=0.2,
@@ -100,10 +105,31 @@ def test_batch_runs_after_a_proof_and_deletes_oldest_first(tmp_path):
     assert client.pages["free"] == 90 + 6
 
 
+def test_a_pendant_that_records_again_refills_freed_pages_and_that_is_fine(tmp_path):
+    # Real behaviour seen on the red Pendant: free stays 0, newest keeps growing.
+    client = FakeClient(total=10, behaviour="refills", used=10)
+    assert delete(tmp_path, client, 1).ok
+    result = delete(tmp_path, client, 5)
+    assert result.ok and client.deleted == [0, 1, 2, 3, 4, 5]
+    assert client.pages["free"] == 0 and client.pages["newest"] == 16 and client.pages["oldest"] == 6
+
+
+def test_never_deletes_pages_that_are_not_backed_up_even_when_the_count_looks_right(tmp_path):
+    # The device holds 10 pages (oldest 6..newest 16) but only 10 keys are
+    # remembered: pages 10..15 are NEW and not backed up. Count alone would pass.
+    client = FakeClient(behaviour="refills", used=10)
+    client.pages.update(oldest=6, newest=16)
+    assert delete(tmp_path, client, 1).ok  # page 6 is below 10
+    result = delete(tmp_path, client, 4)  # would reach page 10: the first unbacked page
+    assert client.deleted == [6] and any("not backed up" in p for p in result.problems)
+    assert delete(tmp_path, client, 3).ok  # pages 7, 8, 9: still below 10
+    assert client.deleted == [6, 7, 8, 9]
+
+
 def test_device_that_does_not_free_the_page_stops_after_one_and_blocks_batches(tmp_path):
     client = FakeClient(behaviour="ignores")
     result = delete(tmp_path, client, 1)
-    assert not result.ok and "expected" in result.stopped_reason
+    assert not result.ok and "oldest page was" in result.stopped_reason
     assert json.loads((tmp_path / "erase_proof.json").read_text())["ok"] is False
     again = delete(tmp_path, client, 3)
     assert client.deleted == [0] and again.problems  # nothing more was deleted
@@ -112,13 +138,13 @@ def test_device_that_does_not_free_the_page_stops_after_one_and_blocks_batches(t
 def test_shifting_page_numbers_stop_immediately(tmp_path):
     client = FakeClient(behaviour="shifts")
     result = delete(tmp_path, client, 1)
-    assert "shifting" in result.stopped_reason and client.deleted == [0]
+    assert result.stopped_reason and not result.ok and client.deleted == [0]
 
 
 def test_a_slow_device_is_waited_for(tmp_path):
     client = FakeClient(behaviour="lag")
     result = delete(tmp_path, client, 1)
-    assert result.ok and client.pages["free"] == 91
+    assert result.ok and client.pages["free"] == 91 and client.pages["oldest"] == 1
 
 
 def test_failed_backup_blocks_everything(tmp_path):
@@ -135,8 +161,8 @@ def test_unproven_audio_check_blocks_everything(tmp_path):
 
 def test_pages_we_never_downloaded_block_everything(tmp_path):
     client = FakeClient(used=10)
-    result = delete(tmp_path, client, 1, state=make_state(tmp_path, pages=6))
-    assert client.deleted == [] and any("Run Sync first" in p for p in result.problems)
+    result = delete(tmp_path, client, 1, state=make_state(tmp_path, pages=0))
+    assert client.deleted == [] and any("not backed up" in p for p in result.problems)
 
 
 def test_empty_audio_recordings_do_not_block_but_are_counted(tmp_path):

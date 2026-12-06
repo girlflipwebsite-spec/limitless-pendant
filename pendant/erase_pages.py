@@ -9,9 +9,15 @@ This is the only place that deletes anything from a Pendant. Safeguards:
   - The first run may delete exactly ONE page. It writes erase_proof.json
     recording what the device did; larger batches refuse without a successful
     proof.
-  - After EVERY deleted page the status is read back: free pages must have
-    risen by exactly one and the newest page number must be unchanged,
-    otherwise it stops at once.
+  - Only pages BELOW the number of pages remembered as downloaded may be
+    deleted. (Device page numbers only ever grow, and a full download covers
+    0..N-1, so pages numbered N or higher are newer and NOT backed up. A Pendant
+    that starts recording again as soon as it has free space writes exactly
+    there.)
+  - After EVERY deleted page the status is read back: the oldest page number
+    must have advanced by exactly one and the newest page number must not have
+    gone down, otherwise it stops at once. (Free pages are not checked: a
+    Pendant that records again refills a freed page at once.)
   - At most MAX_BATCH pages per run. ClearPendantStorage is never used.
 """
 
@@ -87,10 +93,12 @@ def check_preconditions(
             f"{len(unsafe)} recording(s) failed the backup check, e.g. session {g.session} run "
             f"{g.run}: {g.problems[0]}"
         )
-    if used > len(sync_state):
+    backed_up = len(sync_state)
+    if used > 0 and int(device_pages["oldest"]) + count > backed_up:
         problems.append(
-            f"The Pendant holds {used} pages but only {len(sync_state)} are remembered as "
-            f"downloaded. Run Sync first."
+            f"Deleting {count} page(s) from the oldest page ({device_pages['oldest']}) would reach "
+            f"page {int(device_pages['oldest']) + count - 1}, but only pages below {backed_up} are "
+            f"remembered as downloaded. Newer pages are not backed up. Run Sync first."
         )
 
     if count > 1:
@@ -126,8 +134,7 @@ async def delete_oldest_pages(
     if result.problems:
         return result
 
-    start_oldest, start_free, start_newest = before["oldest"], before["free"], before["newest"]
-    oldest_advances = bool(proof.get("oldest_advanced")) if (count > 1 and proof) else None
+    start_oldest, start_newest = before["oldest"], before["newest"]
     log(
         f"Deleting {count} page(s) from the Pendant, oldest first "
         f"(device page {start_oldest} onward). Checking the device after every page."
@@ -137,36 +144,29 @@ async def delete_oldest_pages(
     for done in range(count):
         index = start_oldest + done
         await client.delete_page(index, ERASE_CONFIRMATION)
-        expected_free = start_free + done + 1
+        expected_oldest = start_oldest + done + 1
 
         after = None
         deadline = asyncio.get_event_loop().time() + settle_timeout
         while True:
             after = await _status_pages(client)
-            if after is not None and after["free"] >= expected_free:
+            if after is not None and after["oldest"] >= expected_oldest:
                 break
             if asyncio.get_event_loop().time() > deadline:
                 break
             await asyncio.sleep(0.5)
 
         result.after = after
-        if after is None or after["free"] != expected_free:
+        if after is None or after["oldest"] != expected_oldest:
             result.stopped_reason = (
-                f"after deleting page {index} the Pendant's free pages were "
-                f"{None if after is None else after['free']}, expected {expected_free}. Stopped."
+                f"after deleting page {index} the Pendant's oldest page was "
+                f"{None if after is None else after['oldest']}, expected {expected_oldest}. Stopped."
             )
             break
-        if after["newest"] != start_newest:
+        if after["newest"] < start_newest:
             result.stopped_reason = (
-                f"after deleting page {index} the newest page number changed from "
+                f"after deleting page {index} the newest page number went DOWN from "
                 f"{start_newest} to {after['newest']}: page numbers may be shifting. Stopped."
-            )
-            result.deleted += 1
-            break
-        if oldest_advances and after["oldest"] != start_oldest + done + 1:
-            result.stopped_reason = (
-                f"after deleting page {index} the oldest page is {after['oldest']}, expected "
-                f"{start_oldest + done + 1}. Stopped."
             )
             result.deleted += 1
             break
@@ -190,7 +190,9 @@ def _read_proof(path: Path) -> Optional[dict]:
 
 def _write_proof(path: Path, before: dict, result: EraseResult) -> None:
     after = result.after or {}
-    ok = result.deleted == 1 and not result.stopped_reason
+    ok = result.deleted == 1 and not result.stopped_reason and bool(after) and (
+        after.get("oldest") == before["oldest"] + 1
+    )
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(
         json.dumps(
