@@ -136,6 +136,13 @@ def status():
                 log.echo("")
                 log.echo(f"Recording: {status.get('is_recording')}")
                 log.echo(f"Storage used: {status.get('storage_used_percent')}%")
+                pages = status.get("storage_pages")
+                if pages:
+                    log.echo(
+                        f"Storage pages: total {pages['total']}, free {pages['free']}, "
+                        f"oldest {pages['oldest']}, newest {pages['newest']}, "
+                        f"session {pages['session']}"
+                    )
                 log.echo(f"Wifi connected: {status.get('wifi_connected')}")
                 battery = status.get("battery")
                 if battery:
@@ -197,6 +204,12 @@ def _print_sync_result(log, result) -> None:
     log.echo("")
     log.echo(f"Pages received: {result.pages_received}")
     log.echo(f"  new: {result.pages_new}  already downloaded: {result.pages_already_seen}")
+    if result.pages_received:
+        log.echo(
+            f"  device page index {result.index_min}..{result.index_max}, "
+            f"sessions {result.session_min}..{result.session_max}"
+        )
+    log.echo(f"  download stopped because: {result.stop_reason}")
     log.echo(f"Recordings saved: {len(result.recordings_saved)}")
     for saved in result.recordings_saved:
         log.echo(

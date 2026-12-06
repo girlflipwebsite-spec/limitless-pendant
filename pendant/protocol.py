@@ -130,14 +130,26 @@ class PendantProtocol:
                 and status.recording_status.recording_state == 1
             )
             storage_percent = 0
+            storage_pages = None
             if status.HasField("storage_state"):
-                total = status.storage_state.total_capture_pages
-                free = status.storage_state.free_capture_pages
+                state = status.storage_state
+                total = state.total_capture_pages
+                free = state.free_capture_pages
                 if total > 0:
                     storage_percent = round((total - free) / total * 100)
+                # proto3 omits zero values on the wire, so free=0 / oldest=0
+                # simply come back as 0 here: that is the real value.
+                storage_pages = {
+                    "total": total,
+                    "free": free,
+                    "oldest": state.oldest_flash_page,
+                    "newest": state.newest_flash_page,
+                    "session": state.current_storage_session,
+                }
             result.update(
                 is_recording=is_recording,
                 storage_used_percent=storage_percent,
+                storage_pages=storage_pages,
                 wifi_connected=status.HasField("wifi_status") and status.wifi_status.connected,
             )
 
