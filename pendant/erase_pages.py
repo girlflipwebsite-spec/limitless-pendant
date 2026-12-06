@@ -123,6 +123,7 @@ async def _status_pages(client) -> Optional[dict]:
     return (await client.get_status()).get("storage_pages")
 
 
+MAX_LAGS = 200
 RECONNECT_LIMIT = 30
 RECONNECT_TRIES = 3
 RECONNECT_WAIT_SEC = 5.0
@@ -208,6 +209,7 @@ async def delete_oldest_pages(
     after = before
     started = asyncio.get_event_loop().time()
     base_oldest, base_sent, sent = start_oldest, 0, 0
+    confirmed_oldest, lags = start_oldest, 0
     while base_oldest + (sent - base_sent) < target:
         index = base_oldest + (sent - base_sent)
         try:
@@ -261,6 +263,19 @@ async def delete_oldest_pages(
             )
             break
         result.after = after
+        if confirmed_oldest < after["oldest"] < expected_oldest and after["newest"] >= start_newest and lags < MAX_LAGS:
+            # The Pendant applied only some of the deletes sent (busy, or a
+            # dropped link lost some). Harmless: we only ever delete from its
+            # real oldest page, so carry on from there.
+            lags += 1
+            log(
+                f"  [info] the Pendant has only applied deletes up to page {after['oldest'] - 1} "
+                f"(sent up to {index}). Continuing from its real oldest page."
+            )
+            confirmed_oldest = base_oldest = after["oldest"]
+            base_sent = sent
+            result.deleted = base_oldest - start_oldest
+            continue
         if after["oldest"] != expected_oldest:
             result.deleted = max(0, after["oldest"] - start_oldest)
             result.stopped_reason = (
@@ -276,6 +291,7 @@ async def delete_oldest_pages(
             result.deleted = done_to - start_oldest
             break
         result.deleted = done_to - start_oldest
+        confirmed_oldest = after["oldest"]
         if sent % 500 == 0 or at_end:
             elapsed = asyncio.get_event_loop().time() - started
             left = (target - done_to) * elapsed / max(1, done_to - start_oldest)
