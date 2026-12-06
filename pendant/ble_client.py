@@ -190,6 +190,16 @@ class PendantClient:
         await self._client.start_notify(AUDIO_DATA_CHAR_UUID, self._notification_handler)
         return True
 
+    async def reconnect(self) -> bool:
+        """Drop the current (possibly dead) Bluetooth link and connect again."""
+        try:
+            if self._client is not None:
+                await self._client.disconnect()
+        except Exception:
+            pass
+        self._client = None
+        return await self.connect()
+
     async def attach_transport(self, transport) -> None:
         """Use a stand-in for bleak's BleakClient (pendant/replay.py) instead
         of scanning and connecting. Everything else, including the
