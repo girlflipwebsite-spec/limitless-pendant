@@ -1,0 +1,210 @@
+"""Deleting the oldest pages of a full Pendant: every safeguard, tested against
+a fake device. No Bluetooth, no real Pendant."""
+
+import asyncio
+import json
+
+import pytest
+
+from pendant import erase_pages
+from pendant.backup_check import BackupReport, GroupReport
+from pendant.proto_loader import pb
+from pendant.protocol import ALLOWED_COMMANDS, ERASE_CONFIRMATION, PendantProtocol
+from pendant.sync_state import PageKey, SyncState
+
+
+class FakeClient:
+    """Stands in for PendantClient. behaviour: works | ignores | shifts | lag."""
+
+    def __init__(self, total=100, used=10, behaviour="works"):
+        self.pages = {"total": total, "free": total - used, "oldest": 0, "newest": used, "session": 5}
+        self.behaviour = behaviour
+        self.deleted = []
+        self._pending = 0
+
+    async def get_status(self):
+        if self.behaviour == "lag" and self._pending:
+            self._pending -= 1
+            if self._pending == 0:
+                self.pages["free"] += 1
+                self.pages["oldest"] += 1
+        return {"storage_pages": dict(self.pages)}
+
+    async def delete_page(self, index, confirm):
+        assert confirm == ERASE_CONFIRMATION
+        self.deleted.append(index)
+        if self.behaviour == "works":
+            self.pages["free"] += 1
+            self.pages["oldest"] += 1
+        elif self.behaviour == "shifts":
+            self.pages["free"] += 1
+            self.pages["newest"] -= 1
+        elif self.behaviour == "lag":
+            self._pending = 2
+
+
+def make_state(tmp_path, pages=10):
+    state = SyncState(path=tmp_path / "state.json")
+    for i in range(pages):
+        state.mark_seen(PageKey(1, 1, i))
+    return state
+
+
+def make_report(pages=10, empty=0, decoded=True, bad=False):
+    groups = [GroupReport(1, 1, pages_seen=pages - empty, pages_saved=pages - empty, files=1)]
+    if empty:
+        groups.append(GroupReport(0, 1, pages_seen=empty, pages_saved=empty, problems=["x.json: recorded with no audio bytes"]))
+    if bad:
+        groups[0].problems.append("x.opus: audio file is missing")
+    return BackupReport(groups=groups, decode_checked=decoded)
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def delete(tmp_path, client, count, report=None, state=None):
+    return run(
+        erase_pages.delete_oldest_pages(
+            client,
+            count,
+            report=report or make_report(),
+            sync_state=state or make_state(tmp_path),
+            proof_path=tmp_path / "erase_proof.json",
+            log=lambda m: None,
+            settle_timeout=0.2,
+        )
+    )
+
+
+def test_one_page_works_and_writes_a_proof(tmp_path):
+    client = FakeClient()
+    result = delete(tmp_path, client, 1)
+    assert result.ok and result.deleted == 1 and client.deleted == [0]
+    proof = json.loads((tmp_path / "erase_proof.json").read_text())
+    assert proof["ok"] is True and proof["oldest_advanced"] is True
+
+
+def test_batch_refuses_without_a_successful_single_page_proof(tmp_path):
+    client = FakeClient()
+    result = delete(tmp_path, client, 5)
+    assert result.problems and client.deleted == []
+    assert any("ONE page first" in p for p in result.problems)
+
+
+def test_batch_runs_after_a_proof_and_deletes_oldest_first(tmp_path):
+    client = FakeClient()
+    assert delete(tmp_path, client, 1).ok
+    result = delete(tmp_path, client, 5)
+    assert result.ok and client.deleted == [0, 1, 2, 3, 4, 5]
+    assert client.pages["free"] == 90 + 6
+
+
+def test_device_that_does_not_free_the_page_stops_after_one_and_blocks_batches(tmp_path):
+    client = FakeClient(behaviour="ignores")
+    result = delete(tmp_path, client, 1)
+    assert not result.ok and "expected" in result.stopped_reason
+    assert json.loads((tmp_path / "erase_proof.json").read_text())["ok"] is False
+    again = delete(tmp_path, client, 3)
+    assert client.deleted == [0] and again.problems  # nothing more was deleted
+
+
+def test_shifting_page_numbers_stop_immediately(tmp_path):
+    client = FakeClient(behaviour="shifts")
+    result = delete(tmp_path, client, 1)
+    assert "shifting" in result.stopped_reason and client.deleted == [0]
+
+
+def test_a_slow_device_is_waited_for(tmp_path):
+    client = FakeClient(behaviour="lag")
+    result = delete(tmp_path, client, 1)
+    assert result.ok and client.pages["free"] == 91
+
+
+def test_failed_backup_blocks_everything(tmp_path):
+    client = FakeClient()
+    result = delete(tmp_path, client, 1, report=make_report(bad=True))
+    assert client.deleted == [] and any("failed the backup check" in p for p in result.problems)
+
+
+def test_unproven_audio_check_blocks_everything(tmp_path):
+    client = FakeClient()
+    result = delete(tmp_path, client, 1, report=make_report(decoded=False))
+    assert client.deleted == [] and any("audio check" in p for p in result.problems)
+
+
+def test_pages_we_never_downloaded_block_everything(tmp_path):
+    client = FakeClient(used=10)
+    result = delete(tmp_path, client, 1, state=make_state(tmp_path, pages=6))
+    assert client.deleted == [] and any("Run Sync first" in p for p in result.problems)
+
+
+def test_empty_audio_recordings_do_not_block_but_are_counted(tmp_path):
+    report = make_report(pages=10, empty=3)
+    assert erase_pages.empty_page_count(report) == 3
+    result = delete(tmp_path, FakeClient(), 1, report=report)
+    assert result.ok
+
+
+def test_limits(tmp_path):
+    assert delete(tmp_path, FakeClient(), erase_pages.MAX_BATCH + 1).problems
+    assert delete(tmp_path, FakeClient(used=2), 3).problems
+    assert delete(tmp_path, FakeClient(used=0), 1).problems
+
+
+# --- the protocol keeps the destructive command fenced off ---------------------
+def test_delete_is_not_in_the_allowlist_and_create_command_refuses_it():
+    assert "delete_flash_page" not in ALLOWED_COMMANDS
+    with pytest.raises(ValueError):
+        PendantProtocol().create_command("delete_flash_page", page_index=0)
+    with pytest.raises(ValueError):
+        PendantProtocol().create_command("clear_pendant_storage")
+
+
+def test_delete_command_needs_the_confirmation_and_a_real_index():
+    proto = PendantProtocol()
+    for bad in (-1, True, "3", 1.5):
+        with pytest.raises(ValueError):
+            proto.create_delete_page_command(bad, confirm=ERASE_CONFIRMATION)
+    with pytest.raises(ValueError):
+        proto.create_delete_page_command(3, confirm="yes")
+
+    raw = proto.create_delete_page_command(7, confirm=ERASE_CONFIRMATION)
+    env = pb.BLEMessageFromNativeToPendant()
+    env.ParseFromString(raw)
+    msg = pb.ServerCommandMsg()
+    msg.ParseFromString(env.payload)
+    assert msg.WhichOneof("content") == "delete_flash_page" and msg.delete_flash_page.page_index == 7
+
+
+def test_client_delete_page_writes_exactly_one_delete_with_response():
+    from pendant.ble_client import PendantClient
+
+    class Wire:
+        written = []
+
+        async def write_gatt_char(self, _c, data, response=True):
+            self.written.append((bytes(data), response))
+
+    client = PendantClient("addr", log=lambda m: None)
+    client._client = Wire()
+    with pytest.raises(ValueError):
+        run(client.delete_page(4, "no"))
+    assert Wire.written == []
+    run(client.delete_page(4, ERASE_CONFIRMATION))
+    assert len(Wire.written) == 1 and Wire.written[0][1] is True
+
+
+def test_only_the_erase_module_and_client_can_reach_the_delete_builder():
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parent.parent / "pendant"
+    users = {
+        p.name
+        for p in root.glob("*.py")
+        if "create_delete_page_command" in p.read_text() or ".delete_page(" in p.read_text()
+    }
+    assert users == {"protocol.py", "ble_client.py", "erase_pages.py"}
+    for p in root.glob("*.py"):
+        text = p.read_text()
+        assert "clear_pendant_storage.CopyFrom" not in text and "factory_reset_pendant.CopyFrom" not in text

@@ -248,6 +248,15 @@ class PendantClient:
         # characteristic also advertises support for, fixed it completely.
         await self._client.write_gatt_char(CONTROL_CHAR_UUID, cmd, response=True)
 
+    async def delete_page(self, page_index: int, confirm: str) -> None:
+        """Delete ONE flash page from the device (destructive). Only
+        pendant/erase_pages.py should call this, after its own safety checks.
+        The device's reply (if any) is only logged: the caller confirms the
+        effect by reading the status afterwards."""
+        cmd = self.protocol.create_delete_page_command(page_index, confirm=confirm)
+        self._log(f"  [ERASE] deleting device page {page_index} ({len(cmd)} bytes, write-with-response)")
+        await self._client.write_gatt_char(CONTROL_CHAR_UUID, cmd, response=True)
+
     async def _request(self, cmd_type: str, awaited_response_type: str, **kwargs) -> dict:
         """Send a command and wait for the matching response type."""
         loop = asyncio.get_event_loop()

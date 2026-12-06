@@ -1,0 +1,207 @@
+"""Freeing a full Pendant: delete its OLDEST pages, a few at a time, but only
+when this computer provably holds everything that is on the device.
+
+This is the only place that deletes anything from a Pendant. Safeguards:
+  - The caller must pass the typed confirmation word (see cli free-storage).
+  - Every page on the device must be remembered in sync state AND every
+    recording must have passed the backup check (with audio decoded). The only
+    thing allowed to fail is a recording that holds no audio bytes at all.
+  - The first run may delete exactly ONE page. It writes erase_proof.json
+    recording what the device did; larger batches refuse without a successful
+    proof.
+  - After EVERY deleted page the status is read back: free pages must have
+    risen by exactly one and the newest page number must be unchanged,
+    otherwise it stops at once.
+  - At most MAX_BATCH pages per run. ClearPendantStorage is never used.
+"""
+
+import asyncio
+import json
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Optional
+
+from .backup_check import BackupReport
+from .protocol import ERASE_CONFIRMATION
+from .sync_state import SyncState
+
+MAX_BATCH = 500
+SETTLE_TIMEOUT_SEC = 15.0
+NO_AUDIO_PROBLEM = "recorded with no audio bytes"
+
+
+@dataclass
+class EraseResult:
+    deleted: int = 0
+    stopped_reason: str = ""
+    before: Optional[dict] = None
+    after: Optional[dict] = None
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems and not self.stopped_reason
+
+
+def empty_page_count(report: BackupReport) -> int:
+    """Pages in recordings whose ONLY problem is holding no audio bytes."""
+    return sum(
+        g.pages_seen
+        for g in report.problem_groups
+        if all(NO_AUDIO_PROBLEM in p for p in g.problems)
+    )
+
+
+def check_preconditions(
+    report: BackupReport,
+    sync_state: SyncState,
+    device_pages: Optional[dict],
+    count: int,
+    proof: Optional[dict],
+) -> list[str]:
+    """Reasons NOT to delete. Empty list means every precondition holds."""
+    problems: list[str] = []
+    if device_pages is None:
+        return ["Could not read the Pendant's storage numbers."]
+    used = int(device_pages["newest"]) - int(device_pages["oldest"])
+    if used <= 0:
+        problems.append("The Pendant holds no pages: nothing to delete.")
+    if count < 1:
+        problems.append("Number of pages to delete must be at least 1.")
+    if count > MAX_BATCH:
+        problems.append(f"At most {MAX_BATCH} pages per run.")
+    if count > used > 0:
+        problems.append(f"Asked to delete {count} pages but the Pendant only holds {used}.")
+
+    if not report.groups:
+        problems.append("Nothing is backed up yet.")
+    if not report.decode_checked:
+        problems.append("The audio check did not run (it needs libopus), so the backup is not proven.")
+    unsafe = [
+        g for g in report.problem_groups if any(NO_AUDIO_PROBLEM not in p for p in g.problems)
+    ]
+    if unsafe:
+        g = unsafe[0]
+        problems.append(
+            f"{len(unsafe)} recording(s) failed the backup check, e.g. session {g.session} run "
+            f"{g.run}: {g.problems[0]}"
+        )
+    if used > len(sync_state):
+        problems.append(
+            f"The Pendant holds {used} pages but only {len(sync_state)} are remembered as "
+            f"downloaded. Run Sync first."
+        )
+
+    if count > 1:
+        if not proof or not proof.get("ok"):
+            problems.append(
+                "Delete exactly ONE page first (--delete 1) and let it succeed before deleting more."
+            )
+    return problems
+
+
+async def _status_pages(client) -> Optional[dict]:
+    return (await client.get_status()).get("storage_pages")
+
+
+async def delete_oldest_pages(
+    client,
+    count: int,
+    *,
+    report: BackupReport,
+    sync_state: SyncState,
+    proof_path: Path,
+    log: Callable[[str], None] = print,
+    settle_timeout: float = SETTLE_TIMEOUT_SEC,
+) -> EraseResult:
+    """Delete `count` pages starting from the device's oldest page, checking
+    the device after every single page. See the module note for the rules."""
+    result = EraseResult()
+    proof = _read_proof(proof_path)
+    before = await _status_pages(client)
+    result.before = before
+
+    result.problems = check_preconditions(report, sync_state, before, count, proof)
+    if result.problems:
+        return result
+
+    start_oldest, start_free, start_newest = before["oldest"], before["free"], before["newest"]
+    oldest_advances = bool(proof.get("oldest_advanced")) if (count > 1 and proof) else None
+    log(
+        f"Deleting {count} page(s) from the Pendant, oldest first "
+        f"(device page {start_oldest} onward). Checking the device after every page."
+    )
+
+    after = before
+    for done in range(count):
+        index = start_oldest + done
+        await client.delete_page(index, ERASE_CONFIRMATION)
+        expected_free = start_free + done + 1
+
+        after = None
+        deadline = asyncio.get_event_loop().time() + settle_timeout
+        while True:
+            after = await _status_pages(client)
+            if after is not None and after["free"] >= expected_free:
+                break
+            if asyncio.get_event_loop().time() > deadline:
+                break
+            await asyncio.sleep(0.5)
+
+        result.after = after
+        if after is None or after["free"] != expected_free:
+            result.stopped_reason = (
+                f"after deleting page {index} the Pendant's free pages were "
+                f"{None if after is None else after['free']}, expected {expected_free}. Stopped."
+            )
+            break
+        if after["newest"] != start_newest:
+            result.stopped_reason = (
+                f"after deleting page {index} the newest page number changed from "
+                f"{start_newest} to {after['newest']}: page numbers may be shifting. Stopped."
+            )
+            result.deleted += 1
+            break
+        if oldest_advances and after["oldest"] != start_oldest + done + 1:
+            result.stopped_reason = (
+                f"after deleting page {index} the oldest page is {after['oldest']}, expected "
+                f"{start_oldest + done + 1}. Stopped."
+            )
+            result.deleted += 1
+            break
+        result.deleted += 1
+        if (done + 1) % 25 == 0:
+            log(f"  ...{done + 1} of {count} deleted, free pages now {after['free']}")
+
+    if count == 1:
+        _write_proof(proof_path, before, result)
+    log(f"Deleted {result.deleted} page(s). Pendant now: {result.after}")
+    return result
+
+
+def _read_proof(path: Path) -> Optional[dict]:
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write_proof(path: Path, before: dict, result: EraseResult) -> None:
+    after = result.after or {}
+    ok = result.deleted == 1 and not result.stopped_reason
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(
+        json.dumps(
+            {
+                "ok": ok,
+                "when": datetime.now().isoformat(),
+                "before": before,
+                "after": after,
+                "oldest_advanced": bool(after) and after.get("oldest") == before["oldest"] + 1,
+                "stopped_reason": result.stopped_reason,
+            },
+            indent=2,
+        )
+    )
