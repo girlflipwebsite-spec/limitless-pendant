@@ -421,36 +421,102 @@ def verify_backup_cmd(decode):
 )
 @click.option("--decode/--no-decode", default=False, show_default=True,
               help="Also decode every saved recording first (slower).")
-def free_storage_cmd(offline, decode):
-    """DRY RUN: show which Pendant pages are provably safe on this computer.
+@click.option(
+    "--delete",
+    "delete_count",
+    type=click.IntRange(min=1),
+    default=None,
+    help="DESTRUCTIVE: permanently delete this many of the Pendant's OLDEST pages. "
+    "Start with --delete 1. Asks you to type ERASE first.",
+)
+def free_storage_cmd(offline, decode, delete_count):
+    """Show which Pendant pages are provably safe on this computer (dry run),
+    or with --delete N free space by deleting the oldest pages.
 
-    Only reads: it may ask the Pendant for its status, nothing else. It does
-    NOT delete or erase anything from the Pendant and has no option to."""
+    Without --delete this only reads. With --delete it refuses unless every
+    page on the Pendant is already backed up and verified here."""
     from .backup_check import verify_backup
     from .free_storage import plan_free_storage
     from .page_index import PageIndexMap
 
-    report = verify_backup(decode=decode, log=click.echo)
+    if delete_count is not None and offline:
+        raise click.UsageError("--delete needs the Pendant, so it cannot be used with --offline")
+
+    # Deleting always re-proves the backup, including decoding every file.
+    report = verify_backup(decode=True if delete_count else decode, log=click.echo)
     state = SyncState()
     page_map = PageIndexMap(config.SYNC_STATE_PATH.with_name("page_index.json"))
 
-    device_pages = None
-    if not offline:
-        with SessionLog("free_storage") as log:
-            async def run():
-                client = await _connected_client(log)
-                try:
-                    await _best_effort_sync_time(client, log)
-                    return (await client.get_status()).get("storage_pages")
-                finally:
-                    await client.disconnect()
+    if delete_count is None:
+        device_pages = None
+        if not offline:
+            with SessionLog("free_storage") as log:
+                async def run():
+                    client = await _connected_client(log)
+                    try:
+                        await _best_effort_sync_time(client, log)
+                        return (await client.get_status()).get("storage_pages")
+                    finally:
+                        await client.disconnect()
 
-            device_pages = _run_ble(run())
+                device_pages = _run_ble(run())
 
-    plan = plan_free_storage(report, state, page_map, device_pages)
+        plan = plan_free_storage(report, state, page_map, device_pages)
+        click.echo("")
+        for line in plan.summary_lines():
+            click.echo(line)
+        return
+
+    from .erase_pages import MAX_BATCH, delete_oldest_pages, empty_page_count
+    from .protocol import ERASE_CONFIRMATION
+
+    if delete_count > MAX_BATCH:
+        raise click.UsageError(f"--delete is limited to {MAX_BATCH} pages per run")
+
     click.echo("")
-    for line in plan.summary_lines():
+    for line in report.summary_lines():
         click.echo(line)
+    empties = empty_page_count(report)
+    if empties:
+        click.echo(f"({empties} downloaded pages hold no audio at all; they may be deleted too.)")
+    click.echo("")
+    click.echo(f"This will PERMANENTLY delete {delete_count} page(s) from the Pendant. This cannot be undone.")
+    typed = click.prompt(f"Type {ERASE_CONFIRMATION} to continue, anything else cancels", default="", show_default=False)
+    if typed.strip() != ERASE_CONFIRMATION:
+        raise click.ClickException("Cancelled. Nothing was deleted.")
+
+    with SessionLog("free_storage_delete") as log:
+        async def run():
+            client = await _connected_client(log)
+            try:
+                await _best_effort_sync_time(client, log)
+                return await delete_oldest_pages(
+                    client,
+                    delete_count,
+                    report=report,
+                    sync_state=state,
+                    proof_path=config.DATA_DIR / "erase_proof.json",
+                    log=log.echo,
+                )
+            finally:
+                await client.disconnect()
+
+        result = _run_ble(run())
+
+    log_line = click.echo
+    log_line("")
+    if result.problems:
+        log_line("NOT DELETED. Reasons:")
+        for problem in result.problems:
+            log_line(f"  - {problem}")
+        sys.exit(1)
+    if result.stopped_reason:
+        log_line(f"STOPPED after {result.deleted} page(s): {result.stopped_reason}")
+        sys.exit(1)
+    before, after = result.before, result.after
+    log_line(f"Deleted {result.deleted} page(s).")
+    log_line(f"  free pages: {before['free']} -> {after['free']}")
+    log_line(f"  oldest: {before['oldest']} -> {after['oldest']}, newest: {before['newest']} -> {after['newest']}")
 
 
 @cli.command("combine-audio")

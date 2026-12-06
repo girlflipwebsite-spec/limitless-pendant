@@ -3,10 +3,17 @@
 Safety note (see CLAUDE.md "Hard Safety Rules"): `create_command` only knows
 how to build the small set of commands this project is allowed to send -
 reading device info/status, syncing the clock, and downloading recordings.
-It deliberately has no code path for factory reset, storage erase, rekeying,
-or firmware update, even though those commands exist in the device's
+It deliberately has no code path for factory reset, whole-storage clear,
+rekeying, or firmware update, even though those commands exist in the device's
 protocol (proto/pendant.proto). Do not add them here without first stopping
 and discussing it with the client, per the project plan.
+
+The ONE destructive exception, approved by the client for a full Pendant whose
+recordings are all backed up (CLAUDE.md Section 9): deleting a single flash
+page by index. It is kept OUT of ALLOWED_COMMANDS and out of create_command();
+only `create_delete_page_command()` builds it and it refuses unless the caller
+passes the exact confirmation word. Only pendant/erase_pages.py calls it, after
+its own safety checks. ClearPendantStorage is never built.
 """
 
 from datetime import datetime
@@ -19,6 +26,10 @@ from .proto_loader import pb, PROTOBUF_AVAILABLE
 ALLOWED_COMMANDS = frozenset(
     {"get_device_info", "get_device_status", "set_current_time", "download_flash_pages"}
 )
+
+# Destructive, deliberately separate from ALLOWED_COMMANDS (see module note).
+ERASE_COMMANDS = frozenset({"delete_flash_page"})
+ERASE_CONFIRMATION = "ERASE"
 
 
 class PendantProtocol:
@@ -100,6 +111,20 @@ class PendantProtocol:
             dl.real_time_mode_enabled = kwargs.get("realtime", False)
             cmd.download_flash_pages.CopyFrom(dl)
 
+        return self.create_ble_message(cmd.SerializeToString())
+
+    def create_delete_page_command(self, page_index: int, *, confirm: str) -> bytes:
+        """Build a DeleteFlashPage for ONE page. Refuses unless `confirm` is
+        exactly ERASE_CONFIRMATION and the index is a plain non-negative int."""
+        if not PROTOBUF_AVAILABLE:
+            raise RuntimeError("protobuf module not available - see pendant/proto_loader.py")
+        if confirm != ERASE_CONFIRMATION:
+            raise ValueError("Refusing to build a delete command without the confirmation word.")
+        if isinstance(page_index, bool) or not isinstance(page_index, int) or page_index < 0:
+            raise ValueError(f"Refusing to delete page {page_index!r}: not a non-negative integer index.")
+        cmd = pb.ServerCommandMsg()
+        cmd.request_data.request_id = self.message_index + 1
+        cmd.delete_flash_page.page_index = page_index
         return self.create_ble_message(cmd.SerializeToString())
 
     def parse_response(self, payload: bytes) -> dict:
