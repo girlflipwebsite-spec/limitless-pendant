@@ -316,3 +316,66 @@ def test_a_device_that_goes_silent_stops_cleanly_instead_of_crashing(tmp_path, f
     result = delete(tmp_path, client, 1, state=make_state(tmp_path, pages=60))
     assert not result.ok and "stopped answering" in result.stopped_reason
     assert client.deleted == [0]  # nothing else was sent
+
+
+# --- the Bluetooth link drops in the middle of a long delete ------------------
+class DroppingClient(FakeClient):
+    """Raises a BleakError-like error once after `drop_after` deletes (the
+    link is gone until reconnect()), like the real 'Service Discovery has not
+    been performed yet' failure."""
+
+    def __init__(self, *a, drop_after=5, can_reconnect=True, **kw):
+        super().__init__(*a, **kw)
+        self.drop_after = drop_after
+        self.sent = 0
+        self.dead = False
+        self.reconnects = 0
+        if can_reconnect:
+            self.reconnect = self._reconnect
+
+    async def _reconnect(self):
+        self.reconnects += 1
+        self.dead = False
+        return True
+
+    async def delete_page(self, index, confirm):
+        if self.dead:
+            raise RuntimeError("Service Discovery has not been performed yet")
+        if self.sent == self.drop_after:
+            self.sent += 1
+            self.dead = True
+            raise RuntimeError("Service Discovery has not been performed yet")
+        self.sent += 1
+        await super().delete_page(index, confirm)
+
+    async def get_status(self):
+        if self.dead:
+            raise RuntimeError("Service Discovery has not been performed yet")
+        return await super().get_status()
+
+
+@pytest.fixture
+def fast_reconnect(monkeypatch):
+    monkeypatch.setattr(erase_pages, "RECONNECT_WAIT_SEC", 0.0)
+    monkeypatch.setattr(erase_pages, "STATUS_RETRY_WAIT_SEC", 0.0)
+
+
+def _proven(tmp_path):
+    (tmp_path / "erase_proof.json").write_text('{"ok": true}')
+
+
+def test_a_dropped_link_is_reconnected_and_the_delete_continues(tmp_path, fast_reconnect):
+    client = DroppingClient(total=200, used=60, drop_after=5)
+    _proven(tmp_path)
+    result = delete(tmp_path, client, 30, state=make_state(tmp_path, pages=60))
+    assert result.ok, result.stopped_reason
+    assert client.reconnects == 1
+    assert client.pages["oldest"] == 30 and result.deleted == 30
+
+
+def test_a_dropped_link_that_cannot_reconnect_stops_cleanly(tmp_path, fast_reconnect):
+    client = DroppingClient(total=200, used=60, drop_after=5, can_reconnect=False)
+    _proven(tmp_path)
+    result = delete(tmp_path, client, 30, state=make_state(tmp_path, pages=60))
+    assert not result.ok and "lost the connection" in result.stopped_reason
+    assert client.pages["oldest"] == 5

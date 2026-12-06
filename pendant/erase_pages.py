@@ -49,6 +49,7 @@ class EraseResult:
     before: Optional[dict] = None
     after: Optional[dict] = None
     problems: list[str] = field(default_factory=list)
+    reconnects: int = 0
 
     @property
     def ok(self) -> bool:
@@ -122,16 +123,49 @@ async def _status_pages(client) -> Optional[dict]:
     return (await client.get_status()).get("storage_pages")
 
 
-async def _status_pages_patiently(client, log: Callable[[str], None]) -> Optional[dict]:
+RECONNECT_LIMIT = 30
+RECONNECT_TRIES = 3
+RECONNECT_WAIT_SEC = 5.0
+
+
+async def _recover(client, log: Callable[[str], None], result: "EraseResult", exc: Exception) -> bool:
+    """The Bluetooth link dropped (or the device went away). Try to connect
+    again, a few times. Returns True once connected. Never sends anything."""
+    reconnect = getattr(client, "reconnect", None)
+    if reconnect is None or result.reconnects >= RECONNECT_LIMIT:
+        return False
+    log(f"  [warn] lost the Pendant connection ({type(exc).__name__}: {exc}). Reconnecting...")
+    for attempt in range(1, RECONNECT_TRIES + 1):
+        result.reconnects += 1
+        await asyncio.sleep(RECONNECT_WAIT_SEC)
+        try:
+            if await reconnect():
+                log("  [info] reconnected.")
+                return True
+        except Exception as err:  # still not reachable
+            log(f"  [warn] reconnect try {attempt} of {RECONNECT_TRIES} failed: {err}")
+        if result.reconnects >= RECONNECT_LIMIT:
+            break
+    return False
+
+
+async def _status_pages_patiently(
+    client, log: Callable[[str], None], result: Optional["EraseResult"] = None
+) -> Optional[dict]:
     """Like _status_pages, but a status request the device never answers is
     retried a few times (the device can be busy right after a burst of
-    deletes). Returns None if it still does not answer."""
+    deletes), and a dropped Bluetooth link is reconnected. Returns None if
+    it still does not answer."""
     for attempt in range(1, STATUS_RETRIES + 1):
         try:
             return await _status_pages(client)
         except asyncio.TimeoutError:
             log(f"  [warn] the Pendant did not answer a status request (try {attempt} of {STATUS_RETRIES})")
             await asyncio.sleep(STATUS_RETRY_WAIT_SEC)
+        except Exception as exc:
+            if result is None or not await _recover(client, log, result, exc):
+                log(f"  [warn] status request failed: {exc}")
+                return None
     return None
 
 
@@ -148,10 +182,13 @@ async def delete_oldest_pages(
 ) -> EraseResult:
     """Delete `count` pages starting from the device's oldest page, checking
     the device as described in the module note. `count=None` means every
-    page that is already backed up (up to the remembered-download count)."""
+    page that is already backed up (up to the remembered-download count).
+
+    If the Bluetooth link drops, it reconnects, reads where the Pendant's
+    oldest page really is, and carries on from there."""
     result = EraseResult()
     proof = _read_proof(proof_path)
-    before = await _status_pages_patiently(client, log)
+    before = await _status_pages_patiently(client, log, result)
     result.before = before
     if count is None:
         count = max(0, len(sync_state) - int(before["oldest"])) if before else 0
@@ -162,6 +199,7 @@ async def delete_oldest_pages(
         return result
 
     start_oldest, start_newest = before["oldest"], before["newest"]
+    target = start_oldest + count
     log(
         f"Deleting {count} page(s) from the Pendant, oldest first "
         f"(device page {start_oldest} onward). Checking the device after every page."
@@ -169,19 +207,43 @@ async def delete_oldest_pages(
 
     after = before
     started = asyncio.get_event_loop().time()
-    for done in range(count):
-        index = start_oldest + done
-        await client.delete_page(index, ERASE_CONFIRMATION)
-        sent = done + 1
-        if sent != count and sent % check_every != 0 and count > check_every:
-            result.deleted += 1
+    base_oldest, base_sent, sent = start_oldest, 0, 0
+    while base_oldest + (sent - base_sent) < target:
+        index = base_oldest + (sent - base_sent)
+        try:
+            await client.delete_page(index, ERASE_CONFIRMATION)
+        except Exception as exc:
+            if not await _recover(client, log, result, exc):
+                result.stopped_reason = (
+                    f"lost the connection to the Pendant while deleting page {index} and could not "
+                    f"reconnect ({exc}). Check the Pendant is close and awake, then run this again: "
+                    f"it continues from the oldest page."
+                )
+                break
+            cur = await _status_pages_patiently(client, log, result)
+            if cur is None or cur["oldest"] < base_oldest or cur["oldest"] > target or cur["newest"] < start_newest:
+                result.stopped_reason = (
+                    f"reconnected, but the Pendant's state looks unexpected ({cur}). Stopped. "
+                    f"Run `status`, then run this again."
+                )
+                break
+            log(f"  [info] continuing from the Pendant's real oldest page: {cur['oldest']}")
+            base_oldest, base_sent = cur["oldest"], sent
+            result.after = after = cur
+            result.deleted = base_oldest - start_oldest
+            continue
+        sent += 1
+        done_to = base_oldest + (sent - base_sent)
+        at_end = done_to >= target
+        if not at_end and count > check_every and sent % check_every != 0:
+            result.deleted = done_to - start_oldest
             continue
 
-        expected_oldest = start_oldest + sent
+        expected_oldest = done_to
         after = None
         deadline = asyncio.get_event_loop().time() + settle_timeout
         while True:
-            after = await _status_pages_patiently(client, log)
+            after = await _status_pages_patiently(client, log, result)
             if after is None:
                 break
             if after["oldest"] >= expected_oldest:
@@ -191,7 +253,7 @@ async def delete_oldest_pages(
             await asyncio.sleep(0.5)
 
         if after is None:
-            result.deleted = sent
+            result.deleted = done_to - start_oldest
             result.stopped_reason = (
                 f"the Pendant stopped answering after page {index} was sent for deletion "
                 f"(about {sent} sent). Nothing else was deleted. Check the Pendant is close and awake, "
@@ -200,6 +262,7 @@ async def delete_oldest_pages(
             break
         result.after = after
         if after["oldest"] != expected_oldest:
+            result.deleted = max(0, after["oldest"] - start_oldest)
             result.stopped_reason = (
                 f"after deleting page {index} the Pendant's oldest page was "
                 f"{after['oldest']}, expected {expected_oldest}. Stopped."
@@ -210,13 +273,13 @@ async def delete_oldest_pages(
                 f"after deleting page {index} the newest page number went DOWN from "
                 f"{start_newest} to {after['newest']}: page numbers may be shifting. Stopped."
             )
-            result.deleted += 1
+            result.deleted = done_to - start_oldest
             break
-        result.deleted += 1
-        if sent % 500 == 0 or sent == count:
+        result.deleted = done_to - start_oldest
+        if sent % 500 == 0 or at_end:
             elapsed = asyncio.get_event_loop().time() - started
-            left = (count - sent) * elapsed / sent
-            log(f"  ...{sent} of {count} deleted, oldest page now {after['oldest']}, about {left / 60:.0f} min left")
+            left = (target - done_to) * elapsed / max(1, done_to - start_oldest)
+            log(f"  ...{result.deleted} of {count} deleted, oldest page now {after['oldest']}, about {left / 60:.0f} min left")
 
     if count == 1:
         _write_proof(proof_path, before, result)
