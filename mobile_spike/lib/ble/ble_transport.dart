@@ -32,6 +32,12 @@ class PendantIdStore {
   }
 
   Future<void> write(String id) => file.writeAsString(id, flush: true);
+
+  Future<void> clear() async {
+    try {
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+  }
 }
 
 /// `flutter_blue_plus` implementation of [PendantTransport]. This is the ONLY
@@ -164,22 +170,31 @@ class BleTransport implements PendantTransport {
     _mtu = null;
   }
 
+  /// Clears the remembered Pendant so the next connect scans again.
+  Future<void> forgetPendant() => idStore.clear();
+
   /// Finds the Pendant: a previously saved id, else a scan for a device that
   /// advertises the Pendant service or has "pendant" in its name.
   Future<BluetoothDevice> _resolveDevice() async {
     final saved = await idStore.read();
     if (saved != null) {
-      log('Using saved Pendant from a previous scan');
+      log('Using saved Pendant from a previous scan (id $saved)');
       return BluetoothDevice.fromId(saved);
     }
 
     log('Scanning for the Pendant (up to ${_scanTimeout.inSeconds}s)...');
     final found = Completer<ScanResult>();
+    final seenIds = <String>{};
     final sub = FlutterBluePlus.onScanResults.listen((results) {
       for (final r in results) {
         final name = r.advertisementData.advName.isNotEmpty
             ? r.advertisementData.advName
             : r.device.platformName;
+        final looksLikePendant = r.advertisementData.serviceUuids.contains(_serviceUuid) ||
+            name.toLowerCase().contains('pendant');
+        if (looksLikePendant && seenIds.add(r.device.remoteId.str)) {
+          log('Scan saw Pendant-like device "$name" id ${r.device.remoteId.str} (RSSI ${r.rssi})');
+        }
         final hasService = r.advertisementData.serviceUuids.contains(_serviceUuid);
         if ((hasService || name.toLowerCase().contains('pendant')) && !found.isCompleted) {
           found.complete(r);

@@ -83,6 +83,12 @@ class SpikeController extends ChangeNotifier {
     await _startConnection();
   }
 
+  Future<void> onForget() async {
+    await _transport.forgetPendant();
+    if (await _autoResumeFile.exists()) await _autoResumeFile.delete();
+    logger.log('Forgot the saved Pendant. Now close the app fully, open it again, tap Connect: it will scan and pick the nearest Pendant.');
+  }
+
   Future<void> onSync() async {
     if (_busy) return;
     if (_transport.state != TransportState.connected) {
