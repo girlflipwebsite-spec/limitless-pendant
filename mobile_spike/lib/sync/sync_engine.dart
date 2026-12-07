@@ -67,6 +67,7 @@ class SyncEngine {
   final Stopwatch _clock = Stopwatch();
   int _lastPageAtMs = -1;
   int _pagesWithError = 0;
+  int _notifCount = 0;
   bool _running = false;
 
   bool get isRunning => _running;
@@ -101,12 +102,19 @@ class SyncEngine {
 
       log('Downloading (batch mode, ends after ${idleTimeout.inSeconds}s with no new page)...');
       await _write('download_flash_pages');
+      log('  download command accepted by the Pendant, waiting for pages');
 
       var nextProgress = 500;
+      var nextBeat = 10000;
       while (true) {
         await Future<void>.delayed(pollInterval);
         final now = _clock.elapsedMilliseconds;
         final count = _pages.length;
+        if (now >= nextBeat) {
+          log('  waiting: $count pages, $_notifCount notifications received, '
+              '${now ~/ 1000}s into the download');
+          nextBeat += 10000;
+        }
         if (count >= nextProgress) {
           log('  ...$count pages received so far (${now ~/ 1000}s)');
           nextProgress += 500;
@@ -154,6 +162,7 @@ class SyncEngine {
     _pages.clear();
     _lastPageAtMs = -1;
     _pagesWithError = 0;
+    _notifCount = 0;
     _clock
       ..reset()
       ..start();
@@ -205,6 +214,7 @@ class SyncEngine {
   }
 
   void _onNotification(Uint8List data) {
+    _notifCount++;
     final Uint8List? payload;
     try {
       payload = _reassembler.add(data);
