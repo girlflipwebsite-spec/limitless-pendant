@@ -222,3 +222,13 @@ def test_saved_since_is_used_by_default(server, env):
     assert uploader.load_config().since == "2026-12-02"
     lines = uploader.status_lines(state=UploadState(env / "state.json"))
     assert any("2026-12-02" in line for line in lines)
+
+
+def test_only_picks_one_file_even_before_the_saved_start_date(server, env):
+    uploader.save_config(server.url, "rm_good", since="2026-12-05")
+    make_recording(env, "090000_s1r1", 1, [0])
+    make_recording(env, "100000_s2r1", 2, [0])
+    state = UploadState(env / "state.json")
+    res = uploader.upload_pending(uploader.load_config(), lambda m: None, sleep=lambda s: None,
+                                  state=state, only="100000_s2r1")
+    assert res.uploaded == 1 and [u["session"] for u in server.uploads] == [2]

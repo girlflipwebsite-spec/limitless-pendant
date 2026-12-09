@@ -387,7 +387,9 @@ def login(url, key):
               help="Remember --since so `sync` also only uploads from that day on.")
 @click.option("--limit", type=int, default=None,
               help="Upload at most N recordings (newest first). For small test runs.")
-def upload(show_status, since, save_since, limit):
+@click.option("--only", default=None,
+              help="Upload only recordings whose path contains this text, e.g. 105439_s123r1.")
+def upload(show_status, since, save_since, limit, only):
     """Upload saved recordings that are not on the cloud server yet. Safe to re-run."""
     from . import uploader
 
@@ -407,7 +409,7 @@ def upload(show_status, since, save_since, limit):
         if save_since:
             uploader.save_config(cfg.api_url, cfg.api_key, since)
             click.echo(f"Saved: uploads will only include recordings from {since} on.")
-    result = uploader.upload_pending(cfg, click.echo, since=since, limit=limit)
+    result = uploader.upload_pending(cfg, click.echo, since=since, limit=limit, only=only)
     click.echo(f"Cloud upload: {result.summary()}")
     for key, why in result.skipped:
         click.echo(f"  skipped {key}: {why}")

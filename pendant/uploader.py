@@ -230,14 +230,17 @@ class UploadResult:
 def upload_pending(cfg: UploadConfig, log: Callable[[str], None] = print, *,
                    recordings_dir: Path | None = None, state: UploadState | None = None,
                    sleep: Callable[[float], None] = time.sleep,
-                   since: str | None = None, limit: int | None = None) -> UploadResult:
+                   since: str | None = None, limit: int | None = None,
+                   only: str | None = None) -> UploadResult:
     """since: only recordings from that day (YYYY-MM-DD) on. limit: stop after this many
     successful uploads (newest first when limit is set), for small test runs."""
     state = state or UploadState()
     result = UploadResult()
     device = _device_id()
-    since = since or cfg.since
+    since = None if only else (since or cfg.since)
     recs = list_local_recordings(recordings_dir)
+    if only:  # an explicit file name always wins over the start date
+        recs = [r for r in recs if only in r.key]
     if limit is not None:
         recs = recs[::-1]
     for rec in recs:
