@@ -74,9 +74,22 @@ PAGE = """<!doctype html>
 <div class="card">
   <h2>Sync</h2>
   <p>Downloads any new recordings from the Pendant. Never deletes anything from the device.</p>
-  <button id="syncBtn" onclick="runSync()">Sync Pendant</button>
+  <div class="row">
+    <button id="syncBtn" onclick="runSync()">Sync Pendant</button>
+    <label><input type="checkbox" id="cloudUpload" checked> Cloud upload</label>
+  </div>
   <div id="syncStatus" class="status"></div>
   <pre id="syncLog" class="log"></pre>
+</div>
+
+<div class="card">
+  <h2>Cloud upload</h2>
+  <p>Saved recordings are sent to your Rememo account. Set it up once with
+  <code>python -m pendant.cli login</code>.</p>
+  <div id="uploadInfo" class="status">Checking...</div>
+  <div class="row"><button id="uploadBtn" onclick="runUpload()">Upload now</button></div>
+  <div id="uploadStatus" class="status"></div>
+  <pre id="uploadLog" class="log"></pre>
 </div>
 
 <div class="card">
@@ -185,15 +198,47 @@ function runSync() {
   statusEl.className = 'status';
   statusEl.textContent = 'Connecting...';
   const enable = () => { btn.disabled = false; };
-  getJson('/sync', { method: 'POST' }).then(data => {
+  const body = new URLSearchParams({ upload: document.getElementById('cloudUpload').checked ? '1' : '0' });
+  getJson('/sync', { method: 'POST', body }).then(data => {
     poll(data.job_id, statusEl, logEl, (el, result) => {
       enable();
+      refreshUploadInfo();
       el.className = 'status ok';
       el.textContent = 'Done. Pages: ' + result.pages_received + ' (' + result.pages_new + ' new). Recordings saved: ' + result.recordings_saved +
+        (result.upload ? '\\nCloud upload: ' + result.upload : '') +
         (result.any_encrypted ? '\\n[!] Some recordings are encrypted - see the developer before doing anything else.' : '');
     }, enable);
   }).catch(() => { enable(); statusEl.className = 'status err'; statusEl.textContent = LOST; });
 }
+
+function refreshUploadInfo() {
+  getJson('/upload/status').then(d => {
+    const el = document.getElementById('uploadInfo');
+    el.className = 'status';
+    el.textContent = d.lines.join('\\n');
+    document.getElementById('uploadBtn').disabled = !d.configured;
+    if (!d.configured) document.getElementById('cloudUpload').checked = false;
+  }).catch(() => {});
+}
+
+function runUpload() {
+  const btn = document.getElementById('uploadBtn');
+  const statusEl = document.getElementById('uploadStatus');
+  const logEl = document.getElementById('uploadLog');
+  btn.disabled = true;
+  showLog(logEl, []);
+  statusEl.className = 'status';
+  statusEl.textContent = 'Uploading...';
+  const enable = () => { btn.disabled = false; refreshUploadInfo(); };
+  getJson('/upload', { method: 'POST' }).then(data => {
+    poll(data.job_id, statusEl, logEl, (el, result) => {
+      enable();
+      el.className = result.failed ? 'status err' : 'status ok';
+      el.textContent = 'Cloud upload: ' + result.summary;
+    }, enable);
+  }).catch(() => { enable(); statusEl.className = 'status err'; statusEl.textContent = LOST; });
+}
+refreshUploadInfo();
 
 function runBackupCheck() {
   const btn = document.getElementById('backupBtn');
@@ -260,6 +305,8 @@ def index():
 
 @app.route("/sync", methods=["POST"])
 def sync_route():
+    want_upload = request.form.get("upload", "1") != "0"
+
     def task(job: Job) -> dict:
         from .ble_client import PendantClient, resolve_pendant_address
         from .sync_state import SyncState
@@ -291,14 +338,45 @@ def sync_route():
                 await client.disconnect()
 
         try:
-            return asyncio.run(run())
+            summary = asyncio.run(run())
         except Exception as exc:
             help_text = friendly_ble_error(exc)
             if help_text is None:
                 raise
             raise RuntimeError(help_text) from exc
+        if want_upload:
+            from .uploader import safe_upload_after_sync
+
+            up = safe_upload_after_sync(job.log_line)
+            if up is not None:
+                summary["upload"] = up.summary()
+        return summary
 
     job_id, started_new = start_job(task, key="sync", params={})
+    return _job_response(job_id, started_new)
+
+
+@app.route("/upload/status")
+def upload_status_route():
+    from . import uploader
+
+    return jsonify({"configured": uploader.load_config() is not None,
+                    "lines": uploader.status_lines()})
+
+
+@app.route("/upload", methods=["POST"])
+def upload_route():
+    """Uploads already-saved recordings to the cloud. Touches no device."""
+    def task(job: Job) -> dict:
+        from . import uploader
+
+        cfg = uploader.load_config()
+        if cfg is None:
+            raise RuntimeError("Cloud upload is not set up. Run: python -m pendant.cli login")
+        result = uploader.upload_pending(cfg, job.log_line)
+        return {"summary": result.summary(), "failed": len(result.failed)}
+
+    job_id, started_new = start_job(task, key="upload", params={})
     return _job_response(job_id, started_new)
 
 
