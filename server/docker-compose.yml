@@ -1,0 +1,55 @@
+# Run from this folder: docker compose up --build
+# Build context is the repo root so the image can include pendant/ and proto/.
+x-app: &app
+  build:
+    context: ..
+    dockerfile: server/Dockerfile
+  env_file: [.env]
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_healthy}
+    minio: {condition: service_healthy}
+  volumes:
+    - whisper-cache:/root/.cache
+
+services:
+  api:
+    <<: *app
+    ports: ["8000:8000"]
+  worker:
+    <<: *app
+    command: ["sh", "-c", "rq worker rememo --url $$REDIS_URL"]
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: rememo
+      POSTGRES_PASSWORD: rememo
+      POSTGRES_DB: rememo
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rememo"]
+      interval: 5s
+      retries: 10
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+  minio:
+    image: minio/minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: rememo
+      MINIO_ROOT_PASSWORD: rememo-dev-secret
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:
+  miniodata:
+  whisper-cache:
