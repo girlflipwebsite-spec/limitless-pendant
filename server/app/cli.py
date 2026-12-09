@@ -42,7 +42,7 @@ def seed(directory: Path, email: str, password: str, mac: str) -> int:
                 device_mac=mac,
                 session=int(m["session"]),
                 run=int(m["run"]),
-                page_seqs=[-(seed_id + i) for i in range(pages)],
+                page_seqs=[-(seed_id + i + 1) for i in range(pages)],
                 first_absolute_timestamp_ms=int(start_ms),
                 chunk_offsets=m.get("chunks", []),
             )

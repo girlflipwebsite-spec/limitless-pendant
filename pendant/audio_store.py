@@ -38,6 +38,7 @@ class Recording:
     page_count: int = 0
     first_absolute_timestamp_ms: int = 0
     chunk_offsets: list[dict] = field(default_factory=list)
+    page_seqs: list[int] = field(default_factory=list)
 
     def add_page(self, page: DownloadedPage) -> None:
         audio = page.audio
@@ -48,6 +49,7 @@ class Recording:
         self.opus_data.extend(audio.opus_data)
         self.encrypted_bytes += audio.encrypted_bytes
         self.page_count += 1
+        self.page_seqs.append(page.seq)
 
         for chunk in audio.chunks:
             self.chunk_offsets.append(
@@ -140,6 +142,7 @@ def save_recording(
         "session": recording.session,
         "run": recording.run,
         "page_count": recording.page_count,
+        "page_seqs": recording.page_seqs,
         "recording_start_ms": recording.first_absolute_timestamp_ms or None,
         "recording_start_iso": (
             datetime.fromtimestamp(recording.first_absolute_timestamp_ms / 1000).isoformat()
