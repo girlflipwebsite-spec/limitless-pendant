@@ -1,9 +1,9 @@
 """Alembic environment. The database URL comes from DATABASE_URL via app settings."""
 
-from alembic import context
 from sqlalchemy import create_engine, pool
 
 import app.models  # noqa: F401  (registers every table on Base.metadata)
+from alembic import context
 from app.core.config import get_settings
 from app.db.base import Base
 
