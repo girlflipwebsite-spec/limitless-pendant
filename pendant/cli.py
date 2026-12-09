@@ -367,21 +367,27 @@ def sync(capture, replay_dir, replay_speed, max_minutes, no_upload):
 @click.option("--key", prompt="API key (starts with rm_)", hide_input=True)
 def login(url, key):
     """Save the cloud server address and API key used by `upload` and `sync`."""
-    from .uploader import UploadConfig, UploadError, _call_json, save_config
+    from .uploader import UploadConfig, UploadError, _call_json, load_config, save_config
 
     cfg = UploadConfig(api_url=url.strip().rstrip("/"), api_key=key.strip())
     try:
         _call_json(cfg, "GET", "/v1/lifelogs?limit=1", sleep=lambda s: None)
     except UploadError as exc:
         raise click.ClickException(f"Could not log in: {exc}")
-    save_config(cfg.api_url, cfg.api_key)
+    previous = load_config()
+    save_config(cfg.api_url, cfg.api_key, previous.since if previous else None)
     click.echo("Logged in. Saved to data/rememo_config.json (never committed).")
     click.echo("From now on `sync` uploads new recordings automatically.")
 
 
 @cli.command()
 @click.option("--status", "show_status", is_flag=True, help="Show upload counts and exit.")
-def upload(show_status):
+@click.option("--since", default=None, help="Only upload recordings from this day on (YYYY-MM-DD).")
+@click.option("--save-since", is_flag=True,
+              help="Remember --since so `sync` also only uploads from that day on.")
+@click.option("--limit", type=int, default=None,
+              help="Upload at most N recordings (newest first). For small test runs.")
+def upload(show_status, since, save_since, limit):
     """Upload saved recordings that are not on the cloud server yet. Safe to re-run."""
     from . import uploader
 
@@ -391,7 +397,17 @@ def upload(show_status):
     cfg = uploader.load_config()
     if cfg is None:
         raise click.ClickException("Cloud upload is not set up. Run: python -m pendant.cli login")
-    result = uploader.upload_pending(cfg, click.echo)
+    if since:
+        import datetime
+
+        try:
+            datetime.date.fromisoformat(since)
+        except ValueError:
+            raise click.ClickException("--since must look like 2026-12-09")
+        if save_since:
+            uploader.save_config(cfg.api_url, cfg.api_key, since)
+            click.echo(f"Saved: uploads will only include recordings from {since} on.")
+    result = uploader.upload_pending(cfg, click.echo, since=since, limit=limit)
     click.echo(f"Cloud upload: {result.summary()}")
     for key, why in result.skipped:
         click.echo(f"  skipped {key}: {why}")

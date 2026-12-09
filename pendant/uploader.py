@@ -37,6 +37,7 @@ class UploadError(Exception):
 class UploadConfig:
     api_url: str
     api_key: str
+    since: str | None = None  # YYYY-MM-DD: only recordings from this day on are uploaded
 
 
 def config_path() -> Path:
@@ -51,6 +52,7 @@ def load_config() -> UploadConfig | None:
     url = os.environ.get("REMEMO_API_URL", "").strip()
     key = os.environ.get("REMEMO_API_KEY", "").strip()
     path = config_path()
+    data: dict = {}
     if path.exists():
         try:
             data = json.loads(path.read_text())
@@ -60,13 +62,17 @@ def load_config() -> UploadConfig | None:
         key = key or str(data.get("api_key", "")).strip()
     if not url or not key:
         return None
-    return UploadConfig(api_url=url.rstrip("/"), api_key=key)
+    since = str(data.get("upload_since", "")).strip() or None
+    return UploadConfig(api_url=url.rstrip("/"), api_key=key, since=since)
 
 
-def save_config(api_url: str, api_key: str) -> None:
+def save_config(api_url: str, api_key: str, since: str | None = None) -> None:
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"api_url": api_url.rstrip("/"), "api_key": api_key}, indent=2))
+    body = {"api_url": api_url.rstrip("/"), "api_key": api_key}
+    if since:
+        body["upload_since"] = since
+    path.write_text(json.dumps(body, indent=2))
     try:
         path.chmod(0o600)
     except OSError:
@@ -204,6 +210,7 @@ class UploadResult:
     skipped: list[tuple[str, str]] = field(default_factory=list)
     failed: list[tuple[str, str]] = field(default_factory=list)
     already_done: int = 0
+    before_since: int = 0
 
     def summary(self) -> str:
         bits = [f"{self.uploaded} uploaded"]
@@ -211,6 +218,8 @@ class UploadResult:
             bits.append(f"{self.already_on_server} already on the server")
         if self.already_done:
             bits.append(f"{self.already_done} done before")
+        if self.before_since:
+            bits.append(f"{self.before_since} older than the start date, left alone")
         if self.skipped:
             bits.append(f"{len(self.skipped)} skipped")
         if self.failed:
@@ -220,14 +229,26 @@ class UploadResult:
 
 def upload_pending(cfg: UploadConfig, log: Callable[[str], None] = print, *,
                    recordings_dir: Path | None = None, state: UploadState | None = None,
-                   sleep: Callable[[float], None] = time.sleep) -> UploadResult:
+                   sleep: Callable[[float], None] = time.sleep,
+                   since: str | None = None, limit: int | None = None) -> UploadResult:
+    """since: only recordings from that day (YYYY-MM-DD) on. limit: stop after this many
+    successful uploads (newest first when limit is set), for small test runs."""
     state = state or UploadState()
     result = UploadResult()
     device = _device_id()
-    for rec in list_local_recordings(recordings_dir):
+    since = since or cfg.since
+    recs = list_local_recordings(recordings_dir)
+    if limit is not None:
+        recs = recs[::-1]
+    for rec in recs:
         if rec.key in state.uploaded:
             result.already_done += 1
             continue
+        if since and rec.key[:10] < since:
+            result.before_since += 1
+            continue
+        if limit is not None and result.uploaded + result.already_on_server >= limit:
+            break
         meta = rec.metadata
         start_ms = meta.get("recording_start_ms")
         if not start_ms:
@@ -275,10 +296,14 @@ def upload_pending(cfg: UploadConfig, log: Callable[[str], None] = print, *,
 def status_lines(recordings_dir: Path | None = None, state: UploadState | None = None) -> list[str]:
     state = state or UploadState()
     local = list_local_recordings(recordings_dir)
-    pending = [r for r in local if r.key not in state.uploaded]
+    cfg = load_config()
+    since = cfg.since if cfg else None
+    pending = [r for r in local if r.key not in state.uploaded and not (since and r.key[:10] < since)]
     lines = [f"Recordings saved locally: {len(local)}",
-             f"Uploaded to the cloud:    {len(local) - len(pending)}",
+             f"Uploaded to the cloud:    {len(state.uploaded)}",
              f"Waiting to upload:        {len(pending)}"]
+    if since:
+        lines.append(f"Only uploading recordings from {since} on")
     if state.last_run_iso:
         lines.append(f"Last upload run:          {state.last_run_iso}")
     if state.last_error:

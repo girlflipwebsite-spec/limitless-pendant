@@ -200,3 +200,25 @@ def test_status_lines(server, env):
     lines = uploader.status_lines(state=UploadState(env / "state.json"))
     assert "Waiting to upload:        1" in lines
     assert any("not set up" in line for line in lines)
+
+
+def test_since_and_limit_keep_a_big_backlog_small(server, env):
+    for i, day in enumerate(["2026-11-01", "2026-12-01", "2026-12-02", "2026-12-03"]):
+        d = env / "recordings" / day
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"09000{i}_s{i}r1.opus").write_bytes(b"\x01")
+        (d / f"09000{i}_s{i}r1.json").write_text(json.dumps(
+            {"session": i, "run": 1, "page_count": 1, "page_seqs": [0],
+             "recording_start_ms": 1_765_000_000_000 + i, "encrypted_bytes": 0}))
+    res, _ = run(server, env, since="2026-12-01", limit=2)
+    assert res.uploaded == 2 and res.before_since == 0
+    assert [u["session"] for u in server.uploads] == [3, 2]  # newest first
+    res2, _ = run(server, env, since="2026-12-01")
+    assert res2.uploaded == 1 and res2.before_since == 1 and res2.already_done == 2
+
+
+def test_saved_since_is_used_by_default(server, env):
+    uploader.save_config(server.url, "rm_good", since="2026-12-02")
+    assert uploader.load_config().since == "2026-12-02"
+    lines = uploader.status_lines(state=UploadState(env / "state.json"))
+    assert any("2026-12-02" in line for line in lines)
