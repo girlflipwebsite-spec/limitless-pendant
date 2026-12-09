@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8000"
     signed_url_seconds: int = 300
 
-    whisper_model: str = "small"
+    whisper_model: str = "base"
     whisper_language: str = "en"  # "auto" to detect per recording
     job_max_retries: int = 3
 

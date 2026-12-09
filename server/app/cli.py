@@ -54,6 +54,30 @@ def seed(directory: Path, email: str, password: str, mac: str) -> int:
     return imported
 
 
+def reprocess(only_status: str | None = None) -> int:
+    """Run decoding + transcription again for existing recordings (for example after
+    changing WHISPER_MODEL). Audio and uploads are untouched; only the transcript is redone."""
+    from sqlalchemy import select
+
+    from app.models import Recording
+    from app.models.recording import STATUS_QUEUED
+
+    ids = []
+    with db_session() as db:
+        stmt = select(Recording)
+        if only_status:
+            stmt = stmt.where(Recording.status == only_status)
+        for rec in db.scalars(stmt):
+            rec.status = STATUS_QUEUED
+            rec.attempts = 0
+            rec.error = None
+            ids.append(rec.id)
+        db.commit()
+    for rec_id in ids:
+        enqueue_recording(rec_id)
+    return len(ids)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="app.cli")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -62,7 +86,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--email", default="demo@example.com")
     s.add_argument("--password", default="demo-password-123")
     s.add_argument("--mac", default="seed-device")
+    r = sub.add_parser("reprocess", help="transcribe existing recordings again")
+    r.add_argument("--status", default=None, help="only recordings in this status, e.g. failed")
     args = parser.parse_args(argv)
+    if args.cmd == "reprocess":
+        print(f"{reprocess(args.status)} recordings queued for transcription")
+        return 0
     if args.cmd == "seed":
         n = seed(Path(args.dir), args.email, args.password, args.mac)
         print(f"{n} recordings imported")

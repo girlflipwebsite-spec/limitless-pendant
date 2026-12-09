@@ -70,3 +70,14 @@ def test_synthetic_audio_helper_decodes():
     from app.services.audio_codec import decode_raw_opus
 
     assert len(decode_raw_opus(make_opus(50))) > 16000  # more than half a second of PCM
+
+
+def test_reprocess_redoes_transcripts(client, auth, fake_transcribe):
+    from app.cli import reprocess
+
+    upload(client, auth)
+    assert len(fake_transcribe) == 1
+    assert reprocess() == 1
+    assert len(fake_transcribe) == 2  # ran again, inline
+    with db_session() as db:
+        assert db.query(Recording).one().status == "ready"
