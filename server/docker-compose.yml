@@ -8,9 +8,9 @@ x-app: &app
   depends_on:
     postgres: {condition: service_healthy}
     redis: {condition: service_healthy}
-    minio: {condition: service_healthy}
   volumes:
     - whisper-cache:/root/.cache
+    - storage:/srv/server/storage
 
 services:
   api:
@@ -36,8 +36,10 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       retries: 10
+  # Optional S3-compatible storage: docker compose --profile minio up, plus STORAGE_BACKEND=s3.
   minio:
-    image: minio/minio
+    profiles: [minio]
+    image: quay.io/minio/minio
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: rememo
@@ -52,4 +54,5 @@ services:
 volumes:
   pgdata:
   miniodata:
+  storage:
   whisper-cache:

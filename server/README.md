@@ -14,7 +14,9 @@ cp .env.example .env     # defaults work for local dev
 docker compose up --build
 ```
 
-API on http://localhost:8000 (`/v1/health`, docs at `/docs`), MinIO console on http://localhost:9001.
+API on http://localhost:8000 (`/v1/health`, docs at `/docs`). Audio is stored in a Docker volume
+(`STORAGE_BACKEND=local`). For S3-style storage set `STORAGE_BACKEND=s3` and start with
+`docker compose --profile minio up`.
 Migrations run automatically when the API starts. The first transcription downloads the Whisper
 model (a few minutes, cached in a volume).
 
