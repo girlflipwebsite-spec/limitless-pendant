@@ -101,6 +101,12 @@ PAGE = """<!doctype html>
 </div>
 
 <div class="card">
+  <h2>Phone setup</h2>
+  <p>In the Rememo phone app, tap the gear and enter these two values (the phone must be on the same Wi-Fi as this Mac).</p>
+  <div id="phoneInfo" class="status">Checking...</div>
+</div>
+
+<div class="card">
   <h2>Cloud upload</h2>
   <p>Saved recordings are sent to your Rememo account. Set it up once with
   <code>python -m pendant.cli login</code>.</p>
@@ -307,6 +313,15 @@ function runFree() {
     }, enable);
   }).catch(() => { enable(); statusEl.className = 'status err'; statusEl.textContent = LOST; });
 }
+
+function refreshPhone() {
+  getJson('/phone/info').then(d => {
+    document.getElementById('phoneInfo').textContent = d.configured
+      ? 'Server address:  ' + d.server_url + '\\nAPI key:  ' + d.api_key
+      : 'Cloud upload is not set up on this Mac yet (python -m pendant.cli login).';
+  }).catch(() => {});
+}
+refreshPhone();
 
 function refreshAuto() {
   getJson('/auto/status').then(d => {
@@ -632,6 +647,36 @@ def auto_settings_route():
     except ValueError as exc:
         return jsonify({"error": str(exc)})
     return jsonify({"ok": True})
+
+
+def _lan_ip() -> str:
+    """This Mac's address on the local network (what a phone on the same Wi-Fi can reach)."""
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # no packet is sent
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+@app.route("/phone/info")
+def phone_info_route():
+    """Shown only on this Mac's own page (127.0.0.1)."""
+    from urllib.parse import urlparse
+
+    from . import uploader
+
+    cfg = uploader.load_config()
+    if cfg is None:
+        return jsonify({"configured": False})
+    url = urlparse(cfg.api_url)
+    port = url.port or (443 if url.scheme == "https" else 80)
+    server = cfg.api_url if url.hostname not in ("localhost", "127.0.0.1") else f"{url.scheme}://{_lan_ip()}:{port}"
+    return jsonify({"configured": True, "server_url": server, "api_key": cfg.api_key})
 
 
 @app.route("/upload/status")

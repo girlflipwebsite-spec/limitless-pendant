@@ -58,3 +58,11 @@ def test_auto_settings_route_roundtrip():
     assert c.post("/auto/settings", data={"auto_sync": "1", "interval_min": "15"}).get_json() == {"ok": True}
     d = c.get("/auto/status").get_json()
     assert d["auto_sync"] and d["interval_min"] == 15 and d["auto_delete"] is False
+
+
+def test_phone_info_uses_lan_address_not_localhost(monkeypatch):
+    monkeypatch.setattr(uploader, "load_config",
+                        lambda: uploader.UploadConfig(api_url="http://localhost:8000", api_key="rm_x"))
+    monkeypatch.setattr(webapp, "_lan_ip", lambda: "192.168.1.9")
+    d = webapp.app.test_client().get("/phone/info").get_json()
+    assert d["server_url"] == "http://192.168.1.9:8000" and d["api_key"] == "rm_x"

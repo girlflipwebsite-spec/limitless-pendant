@@ -34,7 +34,8 @@ cd "$REPO"
 
 echo "Starting the Pendant app (keep this window open for automatic sync)..."
 source ./_bootstrap.sh
-python3 -m pendant.cli gui || {
+# caffeinate keeps the Mac awake while the app runs, so automatic sync keeps working
+caffeinate -i python3 -m pendant.cli gui || {
     echo ""
     echo "The Pendant app failed to start - see the message above."
     read -n 1 -s -r -p "Press any key to close..."
