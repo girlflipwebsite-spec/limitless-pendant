@@ -73,3 +73,17 @@ def test_no_audio_recording_needs_no_cloud_copy(tmp_path):
 def test_empty_map_deletes_nothing(tmp_path):
     p = plan_safe_delete(PageIndexMap(tmp_path / "x.json"), tmp_path, today=TODAY)
     assert p.count == 0
+
+
+def test_recordings_before_the_upload_start_date_need_only_the_local_backup(tmp_path):
+    pm, rec = build(tmp_path, [(1, "2026-12-01", 2, 10), (2, "2026-12-10", 2, 10), (3, "2026-12-11", 1, 10)])
+    asked = []
+
+    def unknown(s, r, q):
+        asked.append(s)
+        return [{"seq": 0}] if s == 3 else []
+
+    p = plan_safe_delete(pm, rec, today=TODAY, cloud_unknown=unknown, local_only_before="2026-12-09")
+    assert 1 not in asked  # never asked the cloud about the old recording
+    assert asked == [2, 3]
+    assert p.count == 4 and "cloud" in p.reason_stopped  # stops at the first recent one the cloud lacks

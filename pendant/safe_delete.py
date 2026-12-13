@@ -54,9 +54,13 @@ def plan_safe_delete(
     today: Optional[date] = None,
     cloud_unknown: Optional[Callable[[int, int, list[int]], list]] = None,
     max_pages: int = 100_000,
+    local_only_before: Optional[str] = None,
 ) -> SafeDeletePlan:
     """cloud_unknown(session, run, seqs) -> the pages the server does NOT have
-    (empty list = server has all). None means no cloud check (only for manual use)."""
+    (empty list = server has all). None means no cloud check (only for manual use).
+    local_only_before: a YYYY-MM-DD day. Recordings from BEFORE it were deliberately never
+    uploaded (the saved upload start date), so for them the verified local backup is what
+    counts; the cloud check applies to that day and later."""
     from .uploader import page_seqs_for
 
     today_s = (today or date.today()).isoformat()
@@ -83,7 +87,7 @@ def plan_safe_delete(
                 verdict[g] = f"recording session {g[0]} run {g[1]} is not saved on this computer"
             elif info["day"] >= today_s:
                 verdict[g] = f"recording from {info['day']} is from today (today's recordings are kept)"
-            elif cloud_unknown is None:
+            elif cloud_unknown is None or (local_only_before and info["day"] < local_only_before):
                 verdict[g] = ""
             elif not info["meta"].get("opus_bytes"):
                 verdict[g] = ""  # holds no audio at all, nothing to lose

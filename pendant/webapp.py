@@ -482,7 +482,13 @@ def _free_task(job: Job, count, require_cloud: bool = False) -> dict:
         raise RuntimeError("Cloud upload is not set up, so nothing is deleted automatically.")
     job.log_line("Confirming with the cloud that older recordings are safely stored there...")
     page_map = PageIndexMap(config.SYNC_STATE_PATH.with_name("page_index.json"))
-    plan = plan_safe_delete(page_map, config.RECORDINGS_DIR, cloud_unknown=checker)
+    from .uploader import load_config
+
+    cfg = load_config()
+    plan = plan_safe_delete(
+        page_map, config.RECORDINGS_DIR, cloud_unknown=checker,
+        local_only_before=cfg.since if cfg else None,
+    )
     allowed = plan.count if count is None else min(count, plan.count)
     job.log_line(f"Safe to delete: {plan.count} page(s). "
                  + (f"Stopped because: {plan.reason_stopped}" if plan.reason_stopped else ""))
