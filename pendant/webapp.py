@@ -658,10 +658,14 @@ def _auto_cycle(settings: dict) -> None:
         f"Automatic sync OK: {summary.get('pages_new', 0)} new pages, "
         f"{summary.get('recordings_saved', 0)} recordings saved."
     )
+    if summary.get("upload_failed"):
+        # e.g. the cloud server was still starting after a reboot: look again soon.
+        _get_runner().retry_soon = True
     if not settings.get("auto_delete"):
         return
     blockers = auto_delete_blockers(summary)
     if blockers:
+        _get_runner().retry_soon = True
         _auto_state["message"] += " Auto-delete skipped: " + "; ".join(blockers) + "."
         return
     free_id, _ = start_job(lambda j: _free_task(j, None, require_cloud=True), key="free", params={"count": "all", "auto": True})
