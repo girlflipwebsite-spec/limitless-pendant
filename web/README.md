@@ -1,18 +1,25 @@
 # web/
 
-Rememo AI web app: login, day view, conversation detail with audio player,
-date-range export, devices, API keys, settings.
+Rememo AI web app: sign in, browse days, read transcripts, play audio,
+export a date range, manage API keys. Browsers cannot talk Bluetooth to the
+Pendant, so syncing stays in the Mac app; this site shows what was uploaded.
 
-**Status: not built yet.** See `docs/prompts/05-web-mvp.md` and
-`docs/MULTIPLATFORM_PLAN.md` Section 3.5.
+## Run with Docker (easiest)
 
-## Planned stack
+From `server/`: `docker compose up --build`, then open http://localhost:3000.
 
-Next.js (App Router), TypeScript (strict), Tailwind CSS, TanStack Query.
-Design tokens: `docs/DESIGN_TOKENS.md`.
+## Run for development
 
-## How to run
+```bash
+cp .env.example .env.local   # REMEMO_SERVER_URL=http://localhost:8000
+npm install
+npm run dev
+npm test && npm run lint && npm run typecheck
+```
 
-Not available yet. Once built: `npm install && npm run dev`.
+The browser only ever talks to this app; it forwards `/api/v1/*` to the
+server with the login token kept in httpOnly cookies. Set
+`COOKIE_SECURE=true` when served over https.
 
-See `web/CLAUDE.md` for conventions.
+Design tokens: `docs/DESIGN_TOKENS.md`. See `web/CLAUDE.md` for conventions.
+

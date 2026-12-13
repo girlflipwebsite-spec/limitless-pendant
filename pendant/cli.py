@@ -6,6 +6,8 @@ Usage:
     python -m pendant.cli info
     python -m pendant.cli explore
     python -m pendant.cli sync [--max-minutes N] [--capture] [--replay <fixture dir> [--replay-speed N]]
+    python -m pendant.cli login                       (set up cloud upload)
+    python -m pendant.cli upload [--status]           (send saved recordings to the cloud)
     python -m pendant.cli decode <opus_file>
     python -m pendant.cli transcribe <YYYY-MM-DD> [--to <date>] [--format md|txt|json]
     python -m pendant.cli combine-audio <YYYY-MM-DD> [--to <date>]
@@ -317,7 +319,12 @@ def _replay_sync(log, fixture_dir: str, speed: float) -> None:
     default=None,
     help="Longest a download may take (default 240). A full device takes about 95 minutes.",
 )
-def sync(capture, replay_dir, replay_speed, max_minutes):
+@click.option(
+    "--no-upload",
+    is_flag=True,
+    help="Do not upload to the cloud after downloading (upload only runs if `login` was done).",
+)
+def sync(capture, replay_dir, replay_speed, max_minutes, no_upload):
     """Download all NEW recordings from the device and save them locally,
     organized by date. Never deletes anything from the device."""
     if replay_dir and capture:
@@ -348,6 +355,66 @@ def sync(capture, replay_dir, replay_speed, max_minutes):
                 await client.disconnect()
 
         _run_ble(run())
+
+        if not no_upload:
+            from .uploader import safe_upload_after_sync
+
+            safe_upload_after_sync(log.echo)
+
+
+@cli.command()
+@click.option("--url", prompt="Rememo server address (e.g. https://api.example.com)")
+@click.option("--key", prompt="API key (starts with rm_)", hide_input=True)
+def login(url, key):
+    """Save the cloud server address and API key used by `upload` and `sync`."""
+    from .uploader import UploadConfig, UploadError, _call_json, load_config, save_config
+
+    cfg = UploadConfig(api_url=url.strip().rstrip("/"), api_key=key.strip())
+    try:
+        _call_json(cfg, "GET", "/v1/lifelogs?limit=1", sleep=lambda s: None)
+    except UploadError as exc:
+        raise click.ClickException(f"Could not log in: {exc}")
+    previous = load_config()
+    save_config(cfg.api_url, cfg.api_key, previous.since if previous else None)
+    click.echo("Logged in. Saved to data/rememo_config.json (never committed).")
+    click.echo("From now on `sync` uploads new recordings automatically.")
+
+
+@cli.command()
+@click.option("--status", "show_status", is_flag=True, help="Show upload counts and exit.")
+@click.option("--since", default=None, help="Only upload recordings from this day on (YYYY-MM-DD).")
+@click.option("--save-since", is_flag=True,
+              help="Remember --since so `sync` also only uploads from that day on.")
+@click.option("--limit", type=int, default=None,
+              help="Upload at most N recordings (newest first). For small test runs.")
+@click.option("--only", default=None,
+              help="Upload only recordings whose path contains this text, e.g. 105439_s123r1.")
+def upload(show_status, since, save_since, limit, only):
+    """Upload saved recordings that are not on the cloud server yet. Safe to re-run."""
+    from . import uploader
+
+    if show_status:
+        click.echo("\n".join(uploader.status_lines()))
+        return
+    cfg = uploader.load_config()
+    if cfg is None:
+        raise click.ClickException("Cloud upload is not set up. Run: python -m pendant.cli login")
+    if since:
+        import datetime
+
+        try:
+            datetime.date.fromisoformat(since)
+        except ValueError:
+            raise click.ClickException("--since must look like 2026-12-09")
+        if save_since:
+            uploader.save_config(cfg.api_url, cfg.api_key, since)
+            click.echo(f"Saved: uploads will only include recordings from {since} on.")
+    result = uploader.upload_pending(cfg, click.echo, since=since, limit=limit, only=only)
+    click.echo(f"Cloud upload: {result.summary()}")
+    for key, why in result.skipped:
+        click.echo(f"  skipped {key}: {why}")
+    if result.failed:
+        raise click.ClickException("Some uploads failed. Re-run `upload` to retry.")
 
 
 @cli.command("pack-fixture")

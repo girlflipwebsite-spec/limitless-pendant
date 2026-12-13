@@ -75,6 +75,7 @@ class _LogScreenState extends State<LogScreen> {
                       onPressed: c.busy ? null : c.onReplay,
                       child: const Text('Replay fixture'),
                     ),
+                    OutlinedButton(onPressed: c.onForget, child: const Text('Forget Pendant')),
                     OutlinedButton(onPressed: c.onShareLog, child: const Text('Share Log')),
                   ],
                 ),

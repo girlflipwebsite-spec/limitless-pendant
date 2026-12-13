@@ -1,0 +1,70 @@
+# Run from this folder: docker compose up --build
+# Build context is the repo root so the image can include pendant/ and proto/.
+x-app: &app
+  restart: unless-stopped
+  build:
+    context: ..
+    dockerfile: server/Dockerfile
+  env_file: [.env]
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_healthy}
+  volumes:
+    - whisper-cache:/root/.cache
+    - storage:/srv/server/storage
+
+services:
+  api:
+    <<: *app
+    ports: ["8000:8000"]
+  web:
+    restart: unless-stopped
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+    environment:
+      REMEMO_SERVER_URL: http://api:8000
+    ports: ["3000:3000"]
+    depends_on: [api]
+  worker:
+    <<: *app
+    command: ["sh", "-c", "rq worker rememo --url $$REDIS_URL"]
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rememo
+      POSTGRES_PASSWORD: rememo
+      POSTGRES_DB: rememo
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rememo"]
+      interval: 5s
+      retries: 10
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+  # Optional S3-compatible storage: docker compose --profile minio up, plus STORAGE_BACKEND=s3.
+  minio:
+    profiles: [minio]
+    image: quay.io/minio/minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: rememo
+      MINIO_ROOT_PASSWORD: rememo-dev-secret
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:
+  miniodata:
+  storage:
+  whisper-cache:

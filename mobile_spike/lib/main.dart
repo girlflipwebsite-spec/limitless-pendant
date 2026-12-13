@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app/spike_controller.dart';
-import 'ui/log_screen.dart';
+import 'ui/home_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -16,9 +16,9 @@ class SpikeApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Rememo BLE spike',
-      theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
-      home: LogScreen(controller: controller),
+      title: 'Rememo',
+      theme: ThemeData(colorSchemeSeed: const Color(0xFF0F766E), useMaterial3: true),
+      home: HomeScreen(controller: controller),
     );
   }
 }

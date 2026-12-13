@@ -339,10 +339,32 @@ All commands that talk to the device need the virtual environment active
 | `decode <file.opus>` | Converts one recording to a playable `.wav` | No (local file only) |
 | `transcribe <YYYY-MM-DD> [--to <date>]` | Builds a transcript for one day, or a combined one for a date range | No (local files only) |
 | `combine-audio <YYYY-MM-DD> [--to <date>]` | Joins that day's (or range's) recordings into one playable `.wav` | No (local files only) |
+| `login` | Saves the cloud server address + API key (see 7.2) | No |
+| `upload [--status]` | Sends saved recordings to your Rememo cloud account | No (local files + internet) |
+| `sync --no-upload` | Same as `sync`, but skips the cloud upload | Read-only download |
 | `gui` | Opens the browser-based interface (sync + date-based export) | Read-only, same as `sync` |
 
 None of these commands can delete, reset, or reconfigure the Pendant - that
 capability doesn't exist in this tool at all (see `CLAUDE.md` Section 4).
+
+### 7.2 Cloud upload (Rememo AI)
+
+Optional. Once set up, every `sync` also uploads new recordings to your Rememo account, where they
+are transcribed and show up in the web app. Nothing about this touches the Pendant.
+
+```bash
+python -m pendant.cli login        # asks for the server address and your API key (rm_...)
+python -m pendant.cli sync         # downloads, then uploads automatically
+python -m pendant.cli upload       # upload anything not yet sent (safe to re-run)
+python -m pendant.cli upload --status
+```
+
+The address and key are saved in `data/rememo_config.json` (never committed). You can also set the
+`REMEMO_API_URL` and `REMEMO_API_KEY` environment variables instead. In the browser app
+(`gui`) there is a "Cloud upload" checkbox next to Sync and an "Upload now" button.
+
+A failed upload never fails or undoes the download: recordings stay safe on this computer and the
+next `upload` (or `sync`) retries them. Progress is tracked in `data/upload_state.json`.
 
 ### 7.1 Capturing a test fixture
 
@@ -423,6 +445,8 @@ data/
   fixtures/                    test captures from `sync --capture` (contain real audio)
   replay_output/               output of `sync --replay` (kept apart from your recordings)
   pendant_address.txt          saved automatically by `scan`
+  rememo_config.json           cloud server address + API key (from `login`, never commit)
+  upload_state.json            which recordings are already uploaded
 ```
 
 This whole `data/` folder is yours - back it up however you'd like (Time
@@ -500,6 +524,16 @@ never gets uploaded to the code repository.
   confirm once - macOS only asks this the first time.
 
 ---
+
+### Cloud upload problems
+
+| What you see | What it means / what to do |
+|---|---|
+| `Cloud upload is not set up` | Run `python -m pendant.cli login`. |
+| `the server rejected the API key` | The key is wrong or was revoked. Make a new one in the web app and run `login` again. |
+| `gave up after 5 tries (network error ...)` | The server is unreachable (internet down, wrong address, server not running). Check the address in `data/rememo_config.json`, then run `upload` again. Nothing is lost. |
+| `skipped ... no synced timestamp` | That recording has no real clock time, so it cannot be placed on a day. It stays local. |
+| `upload --status` shows "Waiting to upload" never going down | Run `upload` and read the error line printed for each recording. |
 
 ## 10. FAQ
 

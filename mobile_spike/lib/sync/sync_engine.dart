@@ -37,6 +37,7 @@ class SyncEngine {
     required this.transport,
     required this.log,
     required this.seen,
+    this.persist,
     this.commandTimeout = const Duration(seconds: 15),
     this.idleTimeout = const Duration(seconds: 30),
     this.firstPageTimeout = const Duration(seconds: 60),
@@ -47,6 +48,10 @@ class SyncEngine {
   final PendantTransport transport;
   final void Function(String) log;
   final SeenPages seen;
+
+  /// Called with the new recordings BEFORE the seen-page set is saved, so a
+  /// crash can never leave pages marked as seen but not stored anywhere.
+  final Future<void> Function(List<RecordingSummary>)? persist;
 
   /// How long to wait for a reply to each info/status/clock command.
   final Duration commandTimeout;
@@ -67,6 +72,7 @@ class SyncEngine {
   final Stopwatch _clock = Stopwatch();
   int _lastPageAtMs = -1;
   int _pagesWithError = 0;
+  int _notifCount = 0;
   bool _running = false;
 
   bool get isRunning => _running;
@@ -101,12 +107,19 @@ class SyncEngine {
 
       log('Downloading (batch mode, ends after ${idleTimeout.inSeconds}s with no new page)...');
       await _write('download_flash_pages');
+      log('  download command accepted by the Pendant, waiting for pages');
 
       var nextProgress = 500;
+      var nextBeat = 10000;
       while (true) {
         await Future<void>.delayed(pollInterval);
         final now = _clock.elapsedMilliseconds;
         final count = _pages.length;
+        if (now >= nextBeat) {
+          log('  waiting: $count pages, $_notifCount notifications received, '
+              '${now ~/ 1000}s into the download');
+          nextBeat += 10000;
+        }
         if (count >= nextProgress) {
           log('  ...$count pages received so far (${now ~/ 1000}s)');
           nextProgress += 500;
@@ -131,6 +144,7 @@ class SyncEngine {
       log('Download finished: ${_pages.length} pages in ${_clock.elapsed.inSeconds}s');
 
       _process(report);
+      await persist?.call(report.recordings);
       await seen.save();
     } finally {
       await notifSub.cancel();
@@ -154,6 +168,7 @@ class SyncEngine {
     _pages.clear();
     _lastPageAtMs = -1;
     _pagesWithError = 0;
+    _notifCount = 0;
     _clock
       ..reset()
       ..start();
@@ -205,6 +220,7 @@ class SyncEngine {
   }
 
   void _onNotification(Uint8List data) {
+    _notifCount++;
     final Uint8List? payload;
     try {
       payload = _reassembler.add(data);

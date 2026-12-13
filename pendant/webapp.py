@@ -74,9 +74,46 @@ PAGE = """<!doctype html>
 <div class="card">
   <h2>Sync</h2>
   <p>Downloads any new recordings from the Pendant. Never deletes anything from the device.</p>
-  <button id="syncBtn" onclick="runSync()">Sync Pendant</button>
+  <div class="row">
+    <button id="syncBtn" onclick="runSync()">Sync Pendant</button>
+    <label><input type="checkbox" id="cloudUpload" checked> Cloud upload</label>
+  </div>
   <div id="syncStatus" class="status"></div>
   <pre id="syncLog" class="log"></pre>
+</div>
+
+<div class="card">
+  <h2>Automatic mode</h2>
+  <p>Keeps the Pendant synced by itself while this window is open (keep the Pendant near the Mac).</p>
+  <div class="row">
+    <label><input type="checkbox" id="autoSync"> Sync and upload automatically every</label>
+    <input type="text" id="autoInterval" size="4" value="30"> minutes
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="autoDelete"> Also delete old Pendant recordings after they are safely backed up</label>
+    <label>Type ERASE to turn this on <input type="text" id="autoConfirm" size="8" autocomplete="off"></label>
+  </div>
+  <p class="dates">Automatic deleting is OFF unless you turn it on. It only runs after a clean sync with nothing waiting
+  to upload, deletes only OLD recordings (never anything recorded today), and only ones that this computer verified AND the
+  cloud server confirmed it holds. If anything is in doubt it deletes nothing.</p>
+  <div class="row"><button onclick="saveAuto()">Save</button></div>
+  <div id="autoStatus" class="status"></div>
+</div>
+
+<div class="card">
+  <h2>Phone setup</h2>
+  <p>In the Rememo phone app, tap the gear and enter these two values (the phone must be on the same Wi-Fi as this Mac).</p>
+  <div id="phoneInfo" class="status">Checking...</div>
+</div>
+
+<div class="card">
+  <h2>Cloud upload</h2>
+  <p>Saved recordings are sent to your Rememo account. Set it up once with
+  <code>python -m pendant.cli login</code>.</p>
+  <div id="uploadInfo" class="status">Checking...</div>
+  <div class="row"><button id="uploadBtn" onclick="runUpload()">Upload now</button></div>
+  <div id="uploadStatus" class="status"></div>
+  <pre id="uploadLog" class="log"></pre>
 </div>
 
 <div class="card">
@@ -86,13 +123,16 @@ PAGE = """<!doctype html>
   <button id="backupBtn" onclick="runBackupCheck()">Check my backup</button>
   <div id="backupStatus" class="status"></div>
   <pre id="backupLog" class="log"></pre>
+  <h3>Free Pendant storage</h3>
+  <p class="dates">Permanently deletes the OLDEST recordings from the Pendant, only ones this computer has
+  already saved and verified. It cannot be undone. Start with 1 page; after that works you can use a bigger number or <b>all</b>.</p>
   <div class="row">
-    <button id="freeBtn" disabled title="Not available yet">Free Pendant storage</button>
+    <label>Pages <input type="text" id="freeCount" value="1" size="6"></label>
+    <label>Type ERASE <input type="text" id="freeConfirm" size="8" autocomplete="off"></label>
+    <button id="freeBtn" onclick="runFree()">Free Pendant storage</button>
   </div>
-  <p class="dates">Not available yet. Deleting recordings from the Pendant is permanent and the device
-  cannot be replaced, so this stays switched off until the owner has approved it
-  (see CLAUDE.md Sections 4 and 9). When it is approved, it will only ever delete recordings that
-  the backup check above has confirmed are safely saved here.</p>
+  <div id="freeStatus" class="status"></div>
+  <pre id="freeLog" class="log"></pre>
 </div>
 
 <div class="card">
@@ -185,15 +225,47 @@ function runSync() {
   statusEl.className = 'status';
   statusEl.textContent = 'Connecting...';
   const enable = () => { btn.disabled = false; };
-  getJson('/sync', { method: 'POST' }).then(data => {
+  const body = new URLSearchParams({ upload: document.getElementById('cloudUpload').checked ? '1' : '0' });
+  getJson('/sync', { method: 'POST', body }).then(data => {
     poll(data.job_id, statusEl, logEl, (el, result) => {
       enable();
+      refreshUploadInfo();
       el.className = 'status ok';
       el.textContent = 'Done. Pages: ' + result.pages_received + ' (' + result.pages_new + ' new). Recordings saved: ' + result.recordings_saved +
+        (result.upload ? '\\nCloud upload: ' + result.upload : '') +
         (result.any_encrypted ? '\\n[!] Some recordings are encrypted - see the developer before doing anything else.' : '');
     }, enable);
   }).catch(() => { enable(); statusEl.className = 'status err'; statusEl.textContent = LOST; });
 }
+
+function refreshUploadInfo() {
+  getJson('/upload/status').then(d => {
+    const el = document.getElementById('uploadInfo');
+    el.className = 'status';
+    el.textContent = d.lines.join('\\n');
+    document.getElementById('uploadBtn').disabled = !d.configured;
+    if (!d.configured) document.getElementById('cloudUpload').checked = false;
+  }).catch(() => {});
+}
+
+function runUpload() {
+  const btn = document.getElementById('uploadBtn');
+  const statusEl = document.getElementById('uploadStatus');
+  const logEl = document.getElementById('uploadLog');
+  btn.disabled = true;
+  showLog(logEl, []);
+  statusEl.className = 'status';
+  statusEl.textContent = 'Uploading...';
+  const enable = () => { btn.disabled = false; refreshUploadInfo(); };
+  getJson('/upload', { method: 'POST' }).then(data => {
+    poll(data.job_id, statusEl, logEl, (el, result) => {
+      enable();
+      el.className = result.failed ? 'status err' : 'status ok';
+      el.textContent = 'Cloud upload: ' + result.summary;
+    }, enable);
+  }).catch(() => { enable(); statusEl.className = 'status err'; statusEl.textContent = LOST; });
+}
+refreshUploadInfo();
 
 function runBackupCheck() {
   const btn = document.getElementById('backupBtn');
@@ -212,6 +284,74 @@ function runBackupCheck() {
     }, enable);
   }).catch(() => { enable(); statusEl.className = 'status err'; statusEl.textContent = LOST; });
 }
+
+function runFree() {
+  const btn = document.getElementById('freeBtn');
+  const statusEl = document.getElementById('freeStatus');
+  const logEl = document.getElementById('freeLog');
+  btn.disabled = true;
+  showLog(logEl, []);
+  statusEl.className = 'status';
+  statusEl.textContent = 'Working...';
+  const enable = () => { btn.disabled = false; };
+  const body = new URLSearchParams({
+    count: document.getElementById('freeCount').value,
+    confirm: document.getElementById('freeConfirm').value });
+  getJson('/free/start', { method: 'POST', body }).then(data => {
+    if (data.error) { enable(); statusEl.className = 'status err'; statusEl.textContent = data.error; return; }
+    poll(data.job_id, statusEl, logEl, (el, r) => {
+      enable();
+      document.getElementById('freeConfirm').value = '';
+      if (r.ok) {
+        el.className = 'status ok';
+        el.textContent = 'Deleted ' + r.deleted + ' page(s).' + (r.free_before !== null ? ' Free pages: ' + r.free_before + ' -> ' + r.free_after : '') + (r.note ? '\\n' + r.note : '');
+      } else {
+        el.className = 'status err';
+        el.textContent = 'NOT fully done. Deleted ' + r.deleted + '.\\n' +
+          (r.problems.concat(r.stopped_reason ? [r.stopped_reason] : [])).join('\\n');
+      }
+    }, enable);
+  }).catch(() => { enable(); statusEl.className = 'status err'; statusEl.textContent = LOST; });
+}
+
+function refreshPhone() {
+  getJson('/phone/info').then(d => {
+    document.getElementById('phoneInfo').textContent = d.configured
+      ? 'Server address:  ' + d.server_url + '\\nAPI key:  ' + d.api_key
+      : 'Cloud upload is not set up on this Mac yet (python -m pendant.cli login).';
+  }).catch(() => {});
+}
+refreshPhone();
+
+function refreshAuto() {
+  getJson('/auto/status').then(d => {
+    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#autoSync,#autoInterval,#autoDelete,#autoConfirm')) return;
+    document.getElementById('autoSync').checked = d.auto_sync;
+    document.getElementById('autoInterval').value = d.interval_min;
+    document.getElementById('autoDelete').checked = d.auto_delete;
+    const el = document.getElementById('autoStatus');
+    if (el.className.indexOf('err') < 0) {
+      el.className = 'status';
+      el.textContent = d.message + (d.next_run_in_sec !== null ? '\\nNext automatic sync in about ' + Math.ceil(d.next_run_in_sec / 60) + ' min.' : '');
+    }
+  }).catch(() => {});
+}
+function saveAuto() {
+  const el = document.getElementById('autoStatus');
+  const body = new URLSearchParams({
+    auto_sync: document.getElementById('autoSync').checked ? '1' : '0',
+    interval_min: document.getElementById('autoInterval').value,
+    auto_delete: document.getElementById('autoDelete').checked ? '1' : '0',
+    confirm: document.getElementById('autoConfirm').value });
+  getJson('/auto/settings', { method: 'POST', body }).then(d => {
+    if (d.error) { el.className = 'status err'; el.textContent = d.error; return; }
+    el.className = 'status ok'; el.textContent = 'Saved.';
+    document.getElementById('autoConfirm').value = '';
+    setTimeout(() => { el.className = 'status'; refreshAuto(); }, 1500);
+  });
+}
+refreshAuto();
+setInterval(refreshAuto, 15000);
 
 function runExport(kind) {
   const prefix = kind === 'transcript' ? 't_' : 'a_';
@@ -258,47 +398,308 @@ def index():
     return PAGE.replace("{{ dates_text }}", dates_text)
 
 
+def _sync_task(job: Job, want_upload: bool = True) -> dict:
+    from .ble_client import PendantClient, resolve_pendant_address
+    from .sync_state import SyncState
+
+    async def run():
+        address = await resolve_pendant_address(job.log_line)
+        client = PendantClient(address, log=job.log_line)
+        connected = await client.connect()
+        if not connected:
+            raise RuntimeError("Could not connect to the Pendant - see the log for details.")
+        recorder = None
+        try:
+            state = SyncState()
+            from .capture import capture_enabled, start_capture
+
+            if capture_enabled():
+                recorder = start_capture(client, state, job.log_line)
+            await client.sync_time()
+            result = await client.sync_recordings(state)
+            return {
+                "pages_received": result.pages_received,
+                "pages_new": result.pages_new,
+                "recordings_saved": len(result.recordings_saved),
+                "any_encrypted": result.any_encrypted,
+            }
+        finally:
+            if recorder is not None:
+                recorder.close_quietly()
+            await client.disconnect()
+
+    try:
+        summary = asyncio.run(run())
+    except Exception as exc:
+        help_text = friendly_ble_error(exc)
+        if help_text is None:
+            raise
+        raise RuntimeError(help_text) from exc
+    if want_upload:
+        from .uploader import safe_upload_after_sync
+
+        up = safe_upload_after_sync(job.log_line)
+        if up is not None:
+            summary["upload"] = up.summary()
+            summary["upload_failed"] = len(up.failed)
+        else:
+            from .uploader import load_config
+
+            if load_config() is not None:
+                summary["upload_failed"] = 1  # configured but the upload itself errored
+    return summary
+
+
 @app.route("/sync", methods=["POST"])
 def sync_route():
-    def task(job: Job) -> dict:
-        from .ble_client import PendantClient, resolve_pendant_address
-        from .sync_state import SyncState
+    want_upload = request.form.get("upload", "1") != "0"
+    job_id, started_new = start_job(lambda job: _sync_task(job, want_upload), key="sync", params={})
+    return _job_response(job_id, started_new)
 
-        async def run():
-            address = await resolve_pendant_address(job.log_line)
-            client = PendantClient(address, log=job.log_line)
-            connected = await client.connect()
-            if not connected:
-                raise RuntimeError("Could not connect to the Pendant - see the log for details.")
-            recorder = None
-            try:
-                state = SyncState()
-                from .capture import capture_enabled, start_capture
 
-                if capture_enabled():
-                    recorder = start_capture(client, state, job.log_line)
-                await client.sync_time()
-                result = await client.sync_recordings(state)
-                return {
-                    "pages_received": result.pages_received,
-                    "pages_new": result.pages_new,
-                    "recordings_saved": len(result.recordings_saved),
-                    "any_encrypted": result.any_encrypted,
-                }
-            finally:
-                if recorder is not None:
-                    recorder.close_quietly()
-                await client.disconnect()
+def _free_task(job: Job, count, require_cloud: bool = False) -> dict:
+    """Delete the OLDEST `count` pages (None = every backed-up page) from the
+    Pendant. All safety gates live in erase_pages.py and are not bypassed."""
+    from . import config
+    from .backup_check import verify_backup
+    from .ble_client import PendantClient, resolve_pendant_address
+    from .erase_pages import MAX_BATCH, delete_oldest_pages
+    from .sync_state import SyncState
 
+    if count is not None and count > MAX_BATCH:
+        raise RuntimeError(f"At most {MAX_BATCH} pages per run.")
+    from .page_index import PageIndexMap
+    from .safe_delete import cloud_checker, plan_safe_delete
+
+    job.log_line("Checking that every downloaded page is safely saved on this computer...")
+    report = verify_backup(decode=True, log=job.log_line)
+    state = SyncState()
+
+    # Never delete today's recordings, and (when the cloud is set up) only
+    # pages the cloud server itself confirms it holds.
+    checker = cloud_checker()
+    if require_cloud and checker is None:
+        raise RuntimeError("Cloud upload is not set up, so nothing is deleted automatically.")
+    job.log_line("Confirming with the cloud that older recordings are safely stored there...")
+    page_map = PageIndexMap(config.SYNC_STATE_PATH.with_name("page_index.json"))
+    plan = plan_safe_delete(page_map, config.RECORDINGS_DIR, cloud_unknown=checker)
+    allowed = plan.count if count is None else min(count, plan.count)
+    job.log_line(f"Safe to delete: {plan.count} page(s). "
+                 + (f"Stopped because: {plan.reason_stopped}" if plan.reason_stopped else ""))
+    if allowed < 1:
+        return {"ok": True, "deleted": 0, "problems": [], "stopped_reason": "",
+                "free_before": None, "free_after": None,
+                "note": f"Nothing safe to delete yet. {plan.reason_stopped}"}
+    if require_cloud:  # automatic mode: do the one-page proof itself the first time
+        from .erase_pages import _read_proof
+
+        proof = _read_proof(config.DATA_DIR / "erase_proof.json")
+        if allowed > 1 and not (proof and proof.get("ok")):
+            job.log_line("First automatic delete: removing just 1 page as the safety proof.")
+            allowed = 1
+    count = allowed
+
+    async def run():
+        address = await resolve_pendant_address(job.log_line)
+        client = PendantClient(address, log=job.log_line)
+        if not await client.connect():
+            raise RuntimeError("Could not connect to the Pendant - see the log for details.")
         try:
-            return asyncio.run(run())
-        except Exception as exc:
-            help_text = friendly_ble_error(exc)
-            if help_text is None:
-                raise
-            raise RuntimeError(help_text) from exc
+            try:
+                await client.sync_time()
+            except Exception as exc:  # best effort, same as the CLI
+                job.log_line(f"[warn] clock sync skipped: {exc}")
+            status = (await client.get_status()).get("storage_pages")
+            if not status or int(status["oldest"]) != plan.oldest:
+                raise RuntimeError(
+                    "The Pendant's storage changed since the last sync. Run Sync again, then retry. "
+                    "Nothing was deleted.")
+            return await delete_oldest_pages(
+                client, count, report=report, sync_state=state,
+                proof_path=config.DATA_DIR / "erase_proof.json", log=job.log_line,
+            )
+        finally:
+            await client.disconnect()
 
-    job_id, started_new = start_job(task, key="sync", params={})
+    try:
+        result = asyncio.run(run())
+    except Exception as exc:
+        help_text = friendly_ble_error(exc)
+        if help_text is None:
+            raise
+        raise RuntimeError(help_text) from exc
+    before, after = result.before, result.after or result.before
+    return {
+        "ok": result.ok,
+        "deleted": result.deleted,
+        "problems": result.problems,
+        "stopped_reason": result.stopped_reason,
+        "free_before": before["free"] if before else None,
+        "free_after": after["free"] if after else None,
+        "note": plan.reason_stopped,
+    }
+
+
+@app.route("/free/start", methods=["POST"])
+def free_start_route():
+    """Permanently deletes the oldest Pendant pages that are provably backed up.
+    Needs the typed word ERASE. 'count' is a number or 'all'."""
+    from .protocol import ERASE_CONFIRMATION
+
+    if request.form.get("confirm", "").strip() != ERASE_CONFIRMATION:
+        return jsonify({"error": f"Type {ERASE_CONFIRMATION} in the box first. Nothing was deleted."})
+    raw = request.form.get("count", "1").strip().lower()
+    if raw == "all":
+        count = None
+    elif raw.isdigit() and int(raw) >= 1:
+        count = int(raw)
+    else:
+        return jsonify({"error": "Enter a whole number of pages (1 or more), or all."})
+    job_id, started_new = start_job(lambda job: _free_task(job, count), key="free", params={"count": raw})
+    return _job_response(job_id, started_new)
+
+
+# --- automatic mode -----------------------------------------------------------
+
+_auto_state = {"message": "Automatic sync is off.", "last_job": None}
+
+
+def _wait(job_id: str) -> Job:
+    import time
+
+    while True:
+        job = get_job(job_id)
+        if job is not None and job.status != "running":
+            return job
+        time.sleep(2)
+
+
+def _auto_cycle(settings: dict) -> None:
+    """One automatic round: sync (+ upload), then, only if approved, delete."""
+    from .automation import auto_delete_blockers
+
+    job_id, started_new = start_job(lambda job: _sync_task(job, True), key="sync", params={"auto": True})
+    job = _wait(job_id)
+    if job.status != "done":
+        _auto_state["message"] = f"Automatic sync could not finish: {job.error}. Will try again."
+        return
+    summary = job.result or {}
+    _auto_state["message"] = (
+        f"Automatic sync OK: {summary.get('pages_new', 0)} new pages, "
+        f"{summary.get('recordings_saved', 0)} recordings saved."
+    )
+    if not settings.get("auto_delete"):
+        return
+    blockers = auto_delete_blockers(summary)
+    if blockers:
+        _auto_state["message"] += " Auto-delete skipped: " + "; ".join(blockers) + "."
+        return
+    free_id, _ = start_job(lambda j: _free_task(j, None, require_cloud=True), key="free", params={"count": "all", "auto": True})
+    fjob = _wait(free_id)
+    if fjob.status != "done" or not fjob.result:
+        _auto_state["message"] += f" Auto-delete failed: {fjob.error}."
+    elif not fjob.result["ok"]:
+        why = "; ".join(fjob.result["problems"]) or fjob.result["stopped_reason"]
+        _auto_state["message"] += f" Auto-delete did not run: {why}"
+    else:
+        _auto_state["message"] += f" Auto-deleted {fjob.result['deleted']} old Pendant pages (all safely backed up)."
+
+
+_runner = None
+
+
+def _get_runner():
+    global _runner
+    from .automation import AutoRunner
+
+    if _runner is None:
+        _runner = AutoRunner(_auto_cycle)
+    return _runner
+
+
+@app.route("/auto/status")
+def auto_status_route():
+    from .automation import load_settings
+
+    settings = load_settings()
+    runner = _get_runner()
+    nxt = runner.next_run_in(settings)
+    return jsonify({**settings, "message": _auto_state["message"],
+                    "next_run_in_sec": None if nxt is None else int(nxt)})
+
+
+@app.route("/auto/settings", methods=["POST"])
+def auto_settings_route():
+    from .automation import update_settings
+
+    form = request.form
+    try:
+        interval = int(form.get("interval_min", "30"))
+    except ValueError:
+        return jsonify({"error": "Minutes must be a number."})
+    try:
+        update_settings(
+            auto_sync=form.get("auto_sync") == "1",
+            interval_min=interval,
+            auto_delete=form.get("auto_delete") == "1",
+            confirm=form.get("confirm", ""),
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)})
+    return jsonify({"ok": True})
+
+
+def _lan_ip() -> str:
+    """This Mac's address on the local network (what a phone on the same Wi-Fi can reach)."""
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # no packet is sent
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+@app.route("/phone/info")
+def phone_info_route():
+    """Shown only on this Mac's own page (127.0.0.1)."""
+    from urllib.parse import urlparse
+
+    from . import uploader
+
+    cfg = uploader.load_config()
+    if cfg is None:
+        return jsonify({"configured": False})
+    url = urlparse(cfg.api_url)
+    port = url.port or (443 if url.scheme == "https" else 80)
+    server = cfg.api_url if url.hostname not in ("localhost", "127.0.0.1") else f"{url.scheme}://{_lan_ip()}:{port}"
+    return jsonify({"configured": True, "server_url": server, "api_key": cfg.api_key})
+
+
+@app.route("/upload/status")
+def upload_status_route():
+    from . import uploader
+
+    return jsonify({"configured": uploader.load_config() is not None,
+                    "lines": uploader.status_lines()})
+
+
+@app.route("/upload", methods=["POST"])
+def upload_route():
+    """Uploads already-saved recordings to the cloud. Touches no device."""
+    def task(job: Job) -> dict:
+        from . import uploader
+
+        cfg = uploader.load_config()
+        if cfg is None:
+            raise RuntimeError("Cloud upload is not set up. Run: python -m pendant.cli login")
+        result = uploader.upload_pending(cfg, job.log_line)
+        return {"summary": result.summary(), "failed": len(result.failed)}
+
+    job_id, started_new = start_job(task, key="upload", params={})
     return _job_response(job_id, started_new)
 
 
@@ -381,4 +782,5 @@ def download_route(job_id):
 
 
 def run(host: str = "127.0.0.1", port: int = 5151) -> None:
+    _get_runner().start()
     app.run(host=host, port=port, debug=False)

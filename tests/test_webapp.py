@@ -253,3 +253,19 @@ def test_process_job_reports_failure():
     job = jobs.get_job(job_id)
     assert job.status == "error"
     assert job.error == "nothing to do"
+
+
+def test_upload_routes_without_setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "RECORDINGS_DIR", tmp_path / "recordings")
+    monkeypatch.delenv("REMEMO_API_URL", raising=False)
+    monkeypatch.delenv("REMEMO_API_KEY", raising=False)
+    client = webapp.app.test_client()
+
+    status = client.get("/upload/status").get_json()
+    assert status["configured"] is False
+    assert any("not set up" in line for line in status["lines"])
+    assert b"Cloud upload" in client.get("/").data
+
+    data = _wait_for_job(client, client.post("/upload").get_json()["job_id"])
+    assert data["status"] == "error" and "not set up" in data["error"]
