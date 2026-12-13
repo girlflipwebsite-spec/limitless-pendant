@@ -84,7 +84,9 @@ def auto_delete_blockers(sync_summary: dict) -> list[str]:
         blockers.append(f"{up} recording(s) failed to upload")
     from . import uploader
 
-    if uploader.load_config() is not None:
+    if uploader.load_config() is None:
+        blockers.append("cloud upload is not set up")
+    else:
         waiting = len(uploader.pending_recordings())
         if waiting:
             blockers.append(f"{waiting} recording(s) are not uploaded to the cloud yet")

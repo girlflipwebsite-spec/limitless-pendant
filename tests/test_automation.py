@@ -31,7 +31,7 @@ def test_interval_has_a_minimum():
 
 def test_blockers(monkeypatch):
     monkeypatch.setattr(uploader, "load_config", lambda: None)
-    assert automation.auto_delete_blockers({}) == []
+    assert any("not set up" in b for b in automation.auto_delete_blockers({}))
     assert automation.auto_delete_blockers({"any_encrypted": True, "upload_failed": 2})
     monkeypatch.setattr(uploader, "load_config", lambda: object())
     monkeypatch.setattr(uploader, "pending_recordings", lambda: [1, 2])

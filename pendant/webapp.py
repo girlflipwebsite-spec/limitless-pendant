@@ -93,8 +93,9 @@ PAGE = """<!doctype html>
     <label><input type="checkbox" id="autoDelete"> Also delete old Pendant recordings after they are safely backed up</label>
     <label>Type ERASE to turn this on <input type="text" id="autoConfirm" size="8" autocomplete="off"></label>
   </div>
-  <p class="dates">Automatic deleting is OFF unless you turn it on. It only runs after a clean sync, with nothing waiting
-  to upload, and only deletes recordings that were verified as saved here. You must first delete 1 page by hand below.</p>
+  <p class="dates">Automatic deleting is OFF unless you turn it on. It only runs after a clean sync with nothing waiting
+  to upload, deletes only OLD recordings (never anything recorded today), and only ones that this computer verified AND the
+  cloud server confirmed it holds. If anything is in doubt it deletes nothing.</p>
   <div class="row"><button onclick="saveAuto()">Save</button></div>
   <div id="autoStatus" class="status"></div>
 </div>
@@ -297,7 +298,7 @@ function runFree() {
       document.getElementById('freeConfirm').value = '';
       if (r.ok) {
         el.className = 'status ok';
-        el.textContent = 'Deleted ' + r.deleted + ' page(s). Free pages: ' + r.free_before + ' -> ' + r.free_after;
+        el.textContent = 'Deleted ' + r.deleted + ' page(s).' + (r.free_before !== null ? ' Free pages: ' + r.free_before + ' -> ' + r.free_after : '') + (r.note ? '\\n' + r.note : '');
       } else {
         el.className = 'status err';
         el.textContent = 'NOT fully done. Deleted ' + r.deleted + '.\\n' +
@@ -441,7 +442,7 @@ def sync_route():
     return _job_response(job_id, started_new)
 
 
-def _free_task(job: Job, count) -> dict:
+def _free_task(job: Job, count, require_cloud: bool = False) -> dict:
     """Delete the OLDEST `count` pages (None = every backed-up page) from the
     Pendant. All safety gates live in erase_pages.py and are not bypassed."""
     from . import config
@@ -452,9 +453,36 @@ def _free_task(job: Job, count) -> dict:
 
     if count is not None and count > MAX_BATCH:
         raise RuntimeError(f"At most {MAX_BATCH} pages per run.")
+    from .page_index import PageIndexMap
+    from .safe_delete import cloud_checker, plan_safe_delete
+
     job.log_line("Checking that every downloaded page is safely saved on this computer...")
     report = verify_backup(decode=True, log=job.log_line)
     state = SyncState()
+
+    # Never delete today's recordings, and (when the cloud is set up) only
+    # pages the cloud server itself confirms it holds.
+    checker = cloud_checker()
+    if require_cloud and checker is None:
+        raise RuntimeError("Cloud upload is not set up, so nothing is deleted automatically.")
+    job.log_line("Confirming with the cloud that older recordings are safely stored there...")
+    page_map = PageIndexMap(config.SYNC_STATE_PATH.with_name("page_index.json"))
+    plan = plan_safe_delete(page_map, config.RECORDINGS_DIR, cloud_unknown=checker)
+    allowed = plan.count if count is None else min(count, plan.count)
+    job.log_line(f"Safe to delete: {plan.count} page(s). "
+                 + (f"Stopped because: {plan.reason_stopped}" if plan.reason_stopped else ""))
+    if allowed < 1:
+        return {"ok": True, "deleted": 0, "problems": [], "stopped_reason": "",
+                "free_before": None, "free_after": None,
+                "note": f"Nothing safe to delete yet. {plan.reason_stopped}"}
+    if require_cloud:  # automatic mode: do the one-page proof itself the first time
+        from .erase_pages import _read_proof
+
+        proof = _read_proof(config.DATA_DIR / "erase_proof.json")
+        if allowed > 1 and not (proof and proof.get("ok")):
+            job.log_line("First automatic delete: removing just 1 page as the safety proof.")
+            allowed = 1
+    count = allowed
 
     async def run():
         address = await resolve_pendant_address(job.log_line)
@@ -466,6 +494,11 @@ def _free_task(job: Job, count) -> dict:
                 await client.sync_time()
             except Exception as exc:  # best effort, same as the CLI
                 job.log_line(f"[warn] clock sync skipped: {exc}")
+            status = (await client.get_status()).get("storage_pages")
+            if not status or int(status["oldest"]) != plan.oldest:
+                raise RuntimeError(
+                    "The Pendant's storage changed since the last sync. Run Sync again, then retry. "
+                    "Nothing was deleted.")
             return await delete_oldest_pages(
                 client, count, report=report, sync_state=state,
                 proof_path=config.DATA_DIR / "erase_proof.json", log=job.log_line,
@@ -488,6 +521,7 @@ def _free_task(job: Job, count) -> dict:
         "stopped_reason": result.stopped_reason,
         "free_before": before["free"] if before else None,
         "free_after": after["free"] if after else None,
+        "note": plan.reason_stopped,
     }
 
 
@@ -545,7 +579,7 @@ def _auto_cycle(settings: dict) -> None:
     if blockers:
         _auto_state["message"] += " Auto-delete skipped: " + "; ".join(blockers) + "."
         return
-    free_id, _ = start_job(lambda j: _free_task(j, None), key="free", params={"count": "all", "auto": True})
+    free_id, _ = start_job(lambda j: _free_task(j, None, require_cloud=True), key="free", params={"count": "all", "auto": True})
     fjob = _wait(free_id)
     if fjob.status != "done" or not fjob.result:
         _auto_state["message"] += f" Auto-delete failed: {fjob.error}."
