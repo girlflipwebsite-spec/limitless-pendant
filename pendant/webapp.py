@@ -50,7 +50,7 @@ PAGE = """<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
-<title>Limitless Pendant</title>
+<title>Rememo Pendant</title>
 <style>
   body { font-family: -apple-system, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #222; }
   h1 { font-size: 1.4rem; }
@@ -69,7 +69,7 @@ PAGE = """<!doctype html>
 </style>
 </head>
 <body>
-<h1>Limitless Pendant</h1>
+<h1>Rememo Pendant</h1>
 
 <div class="card">
   <h2>Sync</h2>

@@ -67,7 +67,7 @@ def test_index_page_loads(tmp_path, monkeypatch):
     resp = client.get("/")
 
     assert resp.status_code == 200
-    assert b"Limitless Pendant" in resp.data
+    assert b"Rememo Pendant" in resp.data
     assert b"Sync Pendant" in resp.data
 
 

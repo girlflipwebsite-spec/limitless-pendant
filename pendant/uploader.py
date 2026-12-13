@@ -122,7 +122,14 @@ def _call_json(cfg: UploadConfig, method: str, path: str, *, json_body=None, raw
     raise UploadError(f"gave up after {MAX_ATTEMPTS} tries ({last})")
 
 
+MAX_METADATA_BYTES = 500_000  # the server rejects a form part over 1 MB
+
+
 def _multipart(metadata: dict, audio: bytes) -> tuple[bytes, str]:
+    # Very long recordings have huge chunk lists. The server does not need them
+    # (it finds the audio frames itself), so drop them rather than fail the upload.
+    if len(json.dumps(metadata)) > MAX_METADATA_BYTES:
+        metadata = {**metadata, "chunk_offsets": []}
     boundary = uuid.uuid4().hex
     parts = [
         f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'.encode(),

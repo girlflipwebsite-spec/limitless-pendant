@@ -232,3 +232,17 @@ def test_only_picks_one_file_even_before_the_saved_start_date(server, env):
     res = uploader.upload_pending(uploader.load_config(), lambda m: None, sleep=lambda s: None,
                                   state=state, only="100000_s2r1")
     assert res.uploaded == 1 and [u["session"] for u in server.uploads] == [2]
+
+
+def test_huge_chunk_list_is_dropped_so_the_upload_part_stays_small():
+    import json as _json
+
+    from pendant.uploader import _multipart
+
+    meta = {"session": 1, "run": 1, "page_seqs": [0], "first_absolute_timestamp_ms": 1,
+            "chunk_offsets": [{"time_offset_ms": i, "audio_offset_bytes": i, "audio_byte_length": 9,
+                               "is_encrypted": False} for i in range(20000)]}
+    body, _ = _multipart(meta, b"x")
+    assert b'"chunk_offsets": []' in body
+    small, _ = _multipart({**meta, "chunk_offsets": [{"a": 1}]}, b"x")
+    assert b'"chunk_offsets": [{"a": 1}]' in small
