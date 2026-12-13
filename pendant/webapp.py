@@ -650,7 +650,8 @@ def _auto_cycle(settings: dict) -> None:
     job_id, started_new = start_job(lambda job: _sync_task(job, True), key="sync", params={"auto": True})
     job = _wait(job_id)
     if job.status != "done":
-        _auto_state["message"] = f"Automatic sync could not finish: {job.error}. Will try again."
+        _auto_state["message"] = f"Automatic sync could not finish: {job.error}. Will try again in a few minutes."
+        _get_runner().retry_soon = True
         return
     summary = job.result or {}
     _auto_state["message"] = (

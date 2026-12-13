@@ -95,6 +95,9 @@ def auto_delete_blockers(sync_summary: dict) -> list[str]:
 
 # --- scheduler -----------------------------------------------------------------
 
+RETRY_SEC = 300
+
+
 class AutoRunner:
     """Background loop: every interval_min minutes start a sync (and, if the
     owner approved it, a guarded delete). `start_sync` / `start_free` are
@@ -105,6 +108,7 @@ class AutoRunner:
         self.tick_sec = tick_sec
         self.last_run: Optional[float] = None
         self.last_message = "Not run yet."
+        self.retry_soon = False  # set by the cycle when the Pendant simply was not in range
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -129,7 +133,11 @@ class AutoRunner:
             settings = load_settings()
             if self.next_run_in(settings) == 0.0:
                 self.last_run = time.time()
+                self.retry_soon = False
                 try:
                     self.run_cycle(settings)
+                    if self.retry_soon:
+                        # Pendant out of range: look again in RETRY_SEC instead of waiting a full interval.
+                        self.last_run = time.time() - settings["interval_min"] * 60 + RETRY_SEC
                 except Exception as exc:  # never let the loop die
                     self.last_message = f"Automatic run failed: {exc}"

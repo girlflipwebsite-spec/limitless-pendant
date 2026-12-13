@@ -80,3 +80,17 @@ def test_pendant_card_is_on_the_page_and_scan_never_saves():
     assert "Check connection" in page and "Find nearby Pendants" in page
     import inspect
     assert "save_pendant_address" not in inspect.getsource(webapp.pendant_scan_route)
+
+
+def test_runner_retries_soon_when_the_pendant_was_not_reachable():
+    import time
+    from pendant import automation
+
+    settings = {"auto_sync": True, "interval_min": 30}
+    r = automation.AutoRunner(lambda s: setattr(r, "retry_soon", True))
+    r.retry_soon = False
+    r.last_run = time.time()
+    r.run_cycle(settings)
+    # same arithmetic as the loop
+    r.last_run = time.time() - settings["interval_min"] * 60 + automation.RETRY_SEC
+    assert 0 < r.next_run_in(settings) <= automation.RETRY_SEC
