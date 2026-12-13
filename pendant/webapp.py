@@ -71,6 +71,12 @@ PAGE = """<!doctype html>
 <body>
 <h1>Rememo Pendant</h1>
 
+<div class="card" id="liveCard" style="display:none">
+  <h2>Working right now</h2>
+  <div id="liveText" class="status"></div>
+  <pre id="liveLog" class="log" style="display:block"></pre>
+</div>
+
 <div class="card">
   <h2>Pendant</h2>
   <p>Check that the Pendant is connected and see its battery and storage. Reading only, nothing is changed.</p>
@@ -194,6 +200,20 @@ function showLog(logEl, lines) {
   logEl.style.display = lines && lines.length ? 'block' : 'none';
   logEl.scrollTop = logEl.scrollHeight;
 }
+
+function refreshLive() {
+  getJson('/activity').then(d => {
+    const card = document.getElementById('liveCard');
+    if (!d.running.length) { card.style.display = 'none'; return; }
+    card.style.display = 'block';
+    document.getElementById('liveText').textContent = d.running.map(j => j.title).join(' + ') + ' (this can take a while; you can leave this window open)';
+    const el = document.getElementById('liveLog');
+    el.textContent = d.running.map(j => j.lines.join('\\n')).join('\\n');
+    el.scrollTop = el.scrollHeight;
+  }).catch(() => {});
+}
+setInterval(refreshLive, 2000);
+refreshLive();
 
 function lastProgress(lines) {
   // Newest line that isn't an indented stack-trace line.
@@ -887,6 +907,23 @@ def export_audio_route():
         "export:audio", params, "combine-audio", start_date, "--to", end_date
     )
     return _job_response(job_id, started_new)
+
+
+_JOB_TITLES = {"sync": "Syncing the Pendant", "free": "Freeing Pendant storage",
+               "pendant-status": "Checking the Pendant", "pendant-scan": "Looking for Pendants"}
+
+
+@app.route("/activity")
+def activity_route():
+    """Every job running right now (including ones started by Automatic mode), with its newest log lines."""
+    from . import jobs
+
+    with jobs._lock:
+        running = [j for j in jobs._jobs.values() if j.status == "running"]
+    return jsonify({"running": [
+        {"title": _JOB_TITLES.get(j.key or "", j.key or "Working"),
+         "lines": [ln for ln in j.log[-14:] if not ln.lstrip().startswith("[debug]")]}
+        for j in running]})
 
 
 @app.route("/jobs/<job_id>")
