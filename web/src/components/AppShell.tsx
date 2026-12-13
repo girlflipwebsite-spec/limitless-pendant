@@ -2,16 +2,76 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useState } from "react";
+import { useServerCheck } from "@/hooks/useServerCheck";
+import { buildReport } from "@/lib/diag";
+import { IconBug, IconDay, IconExport, IconKey, IconLogout, IconPulse, IconSearch, IconWave, IconX } from "./icons";
+import { Button, CopyButton } from "./ui";
 
 const links = [
-  { href: "/", label: "Day" },
-  { href: "/export", label: "Export" },
-  { href: "/api-keys", label: "API keys" },
+  { href: "/", label: "Day", Icon: IconDay },
+  { href: "/search", label: "Search", Icon: IconSearch },
+  { href: "/export", label: "Export", Icon: IconExport },
+  { href: "/api-keys", label: "API keys", Icon: IconKey },
+  { href: "/diagnostics", label: "Help", Icon: IconPulse },
 ];
+
+function isActive(pathname: string, href: string) {
+  return href === "/" ? pathname === "/" : pathname.startsWith(href);
+}
+
+function ServerPill() {
+  const { data, isLoading } = useServerCheck();
+  const ok = data?.reachable;
+  const color = isLoading ? "bg-muted" : ok ? "bg-emerald-500" : "bg-danger";
+  const text = isLoading ? "Checking…" : ok ? "Server online" : "Server offline";
+  return (
+    <Link
+      href="/diagnostics"
+      title={ok ? `Answers in ${data?.latencyMs} ms` : (data?.error ?? "")}
+      className="flex min-h-9 items-center gap-2 rounded-btn px-3 text-xs text-muted hover:bg-accent-light"
+    >
+      <span className={`h-2 w-2 rounded-full ${color}`} />
+      {text}
+    </Link>
+  );
+}
+
+function ReportSheet({ onClose }: { onClose: () => void }) {
+  const { data } = useServerCheck();
+  const report = buildReport(data ?? null);
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 md:items-center md:p-6" role="dialog" aria-modal="true" aria-label="Report a problem">
+      <div className="max-h-[90vh] w-full max-w-2xl overflow-auto rounded-t-card bg-card p-5 shadow-xl md:rounded-card">
+        <div className="mb-2 flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold">Report a problem</h2>
+            <p className="text-sm text-muted">
+              Press <b>Copy report</b>, then paste it into your message to the developer. It has the recent errors and
+              server status. It does not include passwords, keys or transcript text.
+            </p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="flex min-h-11 min-w-11 items-center justify-center rounded-btn text-muted hover:bg-accent-light">
+            <IconX />
+          </button>
+        </div>
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-btn bg-background p-3 text-xs leading-relaxed text-ink">{report}</pre>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <CopyButton variant="primary" label="Copy report" getText={() => buildReport(data ?? null)} />
+          <Link href="/diagnostics" onClick={onClose} className="inline-flex min-h-11 items-center rounded-btn px-4 text-sm font-medium text-accent hover:bg-accent-light">
+            Open full diagnostics
+          </Link>
+          <Button variant="ghost" onClick={onClose}>Close</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [reporting, setReporting] = useState(false);
 
   async function signOut() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -20,44 +80,79 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[220px_1fr]">
-      <aside className="border-b border-border bg-card md:min-h-screen md:border-b-0 md:border-r">
-        <div className="flex items-center justify-between px-4 py-3 md:block md:py-6">
-          <span className="text-lg font-semibold">Rememo AI</span>
-          <button
-            onClick={signOut}
-            className="min-h-11 rounded-btn px-3 text-sm text-muted hover:text-ink md:hidden"
-          >
-            Sign out
-          </button>
+    <div className="min-h-screen md:grid md:grid-cols-[232px_1fr]">
+      {/* Desktop sidebar */}
+      <aside className="hidden border-r border-border bg-card md:sticky md:top-0 md:flex md:h-screen md:flex-col">
+        <div className="flex items-center gap-2.5 px-5 py-6">
+          <span className="flex h-9 w-9 items-center justify-center rounded-btn bg-accent text-white"><IconWave /></span>
+          <span className="text-lg font-semibold tracking-tight">Rememo</span>
         </div>
-        <nav aria-label="Main" className="flex gap-1 overflow-x-auto px-2 pb-2 md:flex-col md:pb-0">
-          {links.map((l) => {
-            const active = l.href === "/" ? pathname === "/" : pathname.startsWith(l.href);
+        <nav aria-label="Main" className="flex flex-col gap-1 px-3">
+          {links.map(({ href, label, Icon }) => {
+            const active = isActive(pathname, href);
             return (
               <Link
-                key={l.href}
-                href={l.href}
+                key={href}
+                href={href}
                 aria-current={active ? "page" : undefined}
-                className={`flex min-h-11 items-center whitespace-nowrap rounded-btn px-3 text-sm font-medium ${
+                className={`flex min-h-11 items-center gap-3 rounded-btn px-3 text-sm font-medium transition ${
                   active ? "bg-accent-light text-accent" : "text-ink hover:bg-background"
                 }`}
               >
-                {l.label}
+                <Icon /> {label}
               </Link>
             );
           })}
         </nav>
-        <div className="hidden px-2 pt-6 md:block">
+        <div className="mt-auto space-y-1 border-t border-border p-3">
+          <ServerPill />
+          <button
+            onClick={() => setReporting(true)}
+            className="flex min-h-11 w-full items-center gap-3 rounded-btn px-3 text-sm text-muted hover:bg-accent-light hover:text-ink"
+          >
+            <IconBug /> Report a problem
+          </button>
           <button
             onClick={signOut}
-            className="flex min-h-11 w-full items-center rounded-btn px-3 text-sm text-muted hover:bg-background hover:text-ink"
+            className="flex min-h-11 w-full items-center gap-3 rounded-btn px-3 text-sm text-muted hover:bg-background hover:text-ink"
           >
-            Sign out
+            <IconLogout /> Sign out
           </button>
         </div>
       </aside>
-      <main className="mx-auto w-full max-w-5xl px-4 py-6 md:px-8">{children}</main>
+
+      {/* Mobile top bar */}
+      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-card/95 px-4 py-2.5 backdrop-blur md:hidden">
+        <span className="flex items-center gap-2 font-semibold">
+          <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-accent text-white"><IconWave width={18} height={18} /></span>
+          Rememo
+        </span>
+        <div className="flex items-center">
+          <button onClick={() => setReporting(true)} aria-label="Report a problem" className="flex min-h-11 min-w-11 items-center justify-center rounded-btn text-muted"><IconBug /></button>
+          <button onClick={signOut} aria-label="Sign out" className="flex min-h-11 min-w-11 items-center justify-center rounded-btn text-muted"><IconLogout /></button>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-6xl px-4 pb-28 pt-6 md:px-8 md:pb-10">{children}</main>
+
+      {/* Mobile bottom tabs */}
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-card/95 backdrop-blur md:hidden">
+        {links.map(({ href, label, Icon }) => {
+          const active = isActive(pathname, href);
+          return (
+            <Link
+              key={href}
+              href={href}
+              aria-current={active ? "page" : undefined}
+              className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${active ? "text-accent" : "text-muted"}`}
+            >
+              <Icon /> {label}
+            </Link>
+          );
+        })}
+      </nav>
+
+      {reporting ? <ReportSheet onClose={() => setReporting(false)} /> : null}
     </div>
   );
 }

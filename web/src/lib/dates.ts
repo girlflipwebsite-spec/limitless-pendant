@@ -51,3 +51,25 @@ export function formatDuration(ms: number): string {
 export function browserTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
+
+export function weekdayShort(date: string): string {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  return new Date(y, m - 1, d).toLocaleDateString("en-US", { weekday: "short" });
+}
+
+export function dayOfMonth(date: string): string {
+  return String(Number(date.slice(8, 10)));
+}
+
+/** "Mon 14 Dec" style label for lists that span several days. */
+export function formatDayShort(date: string): string {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  return new Date(y, m - 1, d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
+/** "10 AM" style heading for a group of recordings that start in the same hour. */
+export function hourHeading(iso: string): string {
+  const h = Number(iso.slice(11, 13));
+  const suffix = h >= 12 ? "PM" : "AM";
+  return `${h % 12 === 0 ? 12 : h % 12} ${suffix}`;
+}

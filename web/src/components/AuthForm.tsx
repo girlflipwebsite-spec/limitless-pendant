@@ -10,6 +10,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const isLogin = mode === "login";
 
@@ -39,6 +40,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
 
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4">
+      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-card bg-accent text-xl font-bold text-white">R</div>
       <h1 className="mb-1 text-2xl font-semibold">Rememo AI</h1>
       <p className="mb-6 text-sm text-muted">
         {isLogin ? "Sign in to see your recordings." : "Create your account."}
@@ -65,7 +67,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             </label>
             <input
               id="password"
-              type="password"
+              type={show ? "text" : "password"}
               autoComplete={isLogin ? "current-password" : "new-password"}
               required
               minLength={8}
@@ -73,6 +75,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               onChange={(e) => setPassword(e.target.value)}
               className={inputClass}
             />
+            <label className="mt-1 flex min-h-11 items-center gap-2 text-sm text-muted">
+              <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Show password
+            </label>
             {!isLogin ? <p className="mt-1 text-xs text-muted">At least 8 characters.</p> : null}
           </div>
           {error ? <ErrorNote message={error} /> : null}

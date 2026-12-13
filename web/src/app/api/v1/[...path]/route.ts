@@ -32,19 +32,36 @@ async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[]
   const access = jar.get(ACCESS_COOKIE)?.value;
   const refresh = jar.get(REFRESH_COOKIE)?.value;
 
-  let res = access ? await call(access) : null;
-  if ((!res || res.status === 401) && refresh) {
-    const pair = await refreshTokens(refresh);
-    if (pair) {
-      await setTokens(pair);
-      res = await call(pair.access_token);
+  const requestId = crypto.randomUUID();
+  const unreachable = (err: unknown) =>
+    NextResponse.json(
+      {
+        error: "server_unreachable",
+        message: "The Rememo server is not answering.",
+        hint: "On the Mac that runs Rememo: open Docker Desktop and check the containers are running, or double-click Rememo App.command again.",
+        detail: err instanceof Error ? err.message : String(err),
+      },
+      { status: 502, headers: { "x-request-id": requestId } },
+    );
+
+  let res: Response | null = null;
+  try {
+    res = access ? await call(access) : null;
+    if ((!res || res.status === 401) && refresh) {
+      const pair = await refreshTokens(refresh);
+      if (pair) {
+        await setTokens(pair);
+        res = await call(pair.access_token);
+      }
     }
+  } catch (err) {
+    return unreachable(err);
   }
   if (!res || res.status === 401) {
     await clearTokens();
     return NextResponse.json({ error: "unauthorized", message: "Please sign in again." }, { status: 401 });
   }
-  const headers = new Headers();
+  const headers = new Headers({ "x-request-id": requestId });
   const type = res.headers.get("content-type");
   if (type) headers.set("content-type", type);
   const retry = res.headers.get("retry-after");

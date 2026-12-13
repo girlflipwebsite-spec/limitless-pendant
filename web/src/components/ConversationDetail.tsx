@@ -5,7 +5,8 @@ import { clockTime, clockTimeSeconds, formatDuration } from "@/lib/dates";
 import { transcriptLines, transcriptMarkdown } from "@/lib/transcript";
 import type { Lifelog } from "@/lib/types";
 import { AudioPlayer } from "./AudioPlayer";
-import { Button, Card, StatusBadge } from "./ui";
+import { IconChevronLeft, IconDownload } from "./icons";
+import { Button, Card, CopyButton, ErrorPanel, StatusBadge } from "./ui";
 
 function downloadText(filename: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
@@ -16,7 +17,7 @@ function downloadText(filename: string, text: string) {
   URL.revokeObjectURL(url);
 }
 
-export function ConversationDetail({ log }: { log: Lifelog }) {
+export function ConversationDetail({ log, onBack }: { log: Lifelog; onBack?: () => void }) {
   const [current, setCurrent] = useState(0);
   const [seek, setSeek] = useState<{ seconds: number; at: number } | null>(null);
   const lines = transcriptLines(log);
@@ -27,12 +28,17 @@ export function ConversationDetail({ log }: { log: Lifelog }) {
   );
 
   return (
-    <Card>
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+    <Card className="lg:max-h-[calc(100vh-3rem)] lg:overflow-auto">
+      {onBack ? (
+        <button onClick={onBack} className="-ml-2 mb-3 inline-flex min-h-11 items-center gap-1 rounded-btn px-2 text-sm font-medium text-accent lg:hidden">
+          <IconChevronLeft width={18} height={18} /> Back to list
+        </button>
+      ) : null}
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="text-lg font-semibold">{log.title}</h2>
+          <h2 className="text-lg font-semibold tracking-tight">{log.title}</h2>
           <p className="text-sm text-muted">
-            {clockTime(log.startTime)} to {clockTime(log.endTime)} · {formatDuration(log.durationMs)}
+            {clockTime(log.startTime)} – {clockTime(log.endTime)} · {formatDuration(log.durationMs)}
           </p>
         </div>
         <StatusBadge status={log.status} />
@@ -40,49 +46,57 @@ export function ConversationDetail({ log }: { log: Lifelog }) {
 
       {log.status === "ready" ? (
         <AudioPlayer lifelogId={log.id} onTime={setCurrent} seekRequest={seek} />
+      ) : log.status === "failed" ? (
+        <ErrorPanel
+          title="This recording could not be processed"
+          error={new Error(log.error || "The server could not transcribe this audio.")}
+          context={`Recording ${log.id} (${log.startTime})`}
+        />
       ) : (
         <p className="rounded-btn bg-warning-bg px-3 py-2 text-sm text-warning-text">
-          {log.status === "failed"
-            ? "This recording could not be processed."
-            : "Still being transcribed. This page updates by itself."}
+          Still being transcribed. This page updates by itself.
         </p>
       )}
 
-      <h3 className="mb-2 mt-5 text-sm font-semibold uppercase tracking-wide text-muted">Transcript</h3>
+      <div className="mb-2 mt-6 flex items-center justify-between">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Transcript</h3>
+        {lines.length > 0 ? (
+          <div className="flex gap-1">
+            <CopyButton variant="ghost" className="min-h-9 px-3" label="Copy" getText={() => transcriptMarkdown(log)} />
+            <Button
+              variant="ghost"
+              className="min-h-9 px-3"
+              onClick={() => downloadText(`rememo-${log.startTime.slice(0, 10)}-${clockTime(log.startTime).replace(":", "")}.md`, transcriptMarkdown(log))}
+            >
+              <IconDownload width={16} height={16} /> .md
+            </Button>
+          </div>
+        ) : null}
+      </div>
       {lines.length === 0 ? (
-        <p className="text-sm text-muted">
-          {log.status === "ready" ? "No speech was found in this recording." : "No transcript yet."}
+        <p className="rounded-btn bg-background px-3 py-4 text-sm text-muted">
+          {log.status === "ready" ? "No speech was found in this recording (it may be silence or background noise)." : "No transcript yet."}
         </p>
       ) : (
-        <ol className="space-y-1">
+        <ol className="space-y-0.5">
           {lines.map((line, i) => (
             <li key={i}>
               <button
                 onClick={() => setSeek({ seconds: (line.startOffsetMs ?? 0) / 1000, at: Date.now() })}
                 aria-current={i === activeIndex ? "true" : undefined}
-                className={`flex min-h-11 w-full items-start gap-3 rounded-btn px-2 py-2 text-left text-sm hover:bg-background ${
+                className={`flex min-h-11 w-full items-start gap-3 rounded-btn px-2.5 py-2 text-left text-sm transition hover:bg-background ${
                   i === activeIndex ? "bg-accent-light" : ""
                 }`}
               >
-                <span className="shrink-0 tabular-nums text-muted">
+                <span className="mt-px shrink-0 font-mono text-xs tabular-nums text-muted">
                   {line.startTime ? clockTimeSeconds(line.startTime) : ""}
                 </span>
-                <span>{line.content}</span>
+                <span className="leading-relaxed">{line.content}</span>
               </button>
             </li>
           ))}
         </ol>
       )}
-
-      {lines.length > 0 ? (
-        <Button
-          variant="secondary"
-          className="mt-4"
-          onClick={() => downloadText(`rememo-${log.startTime.slice(0, 10)}-${clockTime(log.startTime).replace(":", "")}.md`, transcriptMarkdown(log))}
-        >
-          Download transcript (.md)
-        </Button>
-      ) : null}
     </Card>
   );
 }

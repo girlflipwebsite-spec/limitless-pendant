@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, Card, EmptyState, ErrorNote, Spinner, StatusBadge, inputClass } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorPanel, PageHeader, Spinner, StatusBadge, inputClass } from "@/components/ui";
 import { api } from "@/lib/api";
 import { addDays, browserTimezone, toDateString } from "@/lib/dates";
 import type { ExportFormat, ExportJob } from "@/lib/types";
@@ -12,6 +12,13 @@ const FORMATS: { value: ExportFormat; label: string }[] = [
   { value: "txt", label: "Plain text (.txt)" },
   { value: "json", label: "JSON (.json)" },
   { value: "wav", label: "Combined audio (.wav)" },
+];
+
+const PRESETS: { label: string; range: (t: string) => [string, string] }[] = [
+  { label: "Today", range: (t) => [t, t] },
+  { label: "Yesterday", range: (t) => [addDays(t, -1), addDays(t, -1)] },
+  { label: "Last 7 days", range: (t) => [addDays(t, -6), t] },
+  { label: "This month", range: (t) => [t.slice(0, 8) + "01", t] },
 ];
 
 function JobRow({ id, label }: { id: string; label: string }) {
@@ -65,10 +72,14 @@ export default function ExportPage() {
 
   return (
     <div>
-      <h1 className="mb-1 text-2xl font-semibold">Export</h1>
-      <p className="mb-4 text-sm text-muted">
-        Combine a range of days into one transcript file (or one audio file) to download or upload to ChatGPT.
-      </p>
+      <PageHeader title="Export" subtitle="Combine a range of days into one transcript file (or one audio file) to download or upload to ChatGPT." />
+      <div className="mb-3 flex flex-wrap gap-2">
+        {PRESETS.map((p) => (
+          <Button key={p.label} variant="secondary" className="min-h-9" onClick={() => { const [a, b] = p.range(today); setStart(a); setEnd(b); }}>
+            {p.label}
+          </Button>
+        ))}
+      </div>
       <Card className="mb-6">
         <form
           onSubmit={(e) => {
@@ -111,7 +122,7 @@ export default function ExportPage() {
           ) : null}
           {create.error ? (
             <div className="sm:col-span-2">
-              <ErrorNote message={create.error.message} />
+              <ErrorPanel error={create.error} context="Export page, create export" />
             </div>
           ) : null}
           <div className="sm:col-span-2">

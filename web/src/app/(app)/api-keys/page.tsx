@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, Card, EmptyState, ErrorNote, Spinner, inputClass } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorPanel, PageHeader, Spinner, inputClass } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { ApiKeyCreated } from "@/lib/types";
 
@@ -36,10 +36,7 @@ export default function ApiKeysPage() {
 
   return (
     <div>
-      <h1 className="mb-1 text-2xl font-semibold">API keys</h1>
-      <p className="mb-4 text-sm text-muted">
-        Keys let the Mac app (and scripts) upload and read your recordings. A key is shown once, when you create it.
-      </p>
+      <PageHeader title="API keys" subtitle="Keys let the Mac app (and scripts) upload and read your recordings. A key is shown once, when you create it." />
 
       <Card className="mb-6">
         <form
@@ -68,7 +65,7 @@ export default function ApiKeysPage() {
         </form>
         {create.error ? (
           <div className="mt-3">
-            <ErrorNote message={create.error.message} />
+            <ErrorPanel error={create.error} context="API keys, create" />
           </div>
         ) : null}
         {created ? (
@@ -86,7 +83,7 @@ export default function ApiKeysPage() {
 
       <h2 className="mb-2 text-lg font-semibold">Your keys</h2>
       {keys.isLoading ? <Spinner label="Loading keys" /> : null}
-      {keys.error ? <ErrorNote message={keys.error.message} /> : null}
+      {keys.error ? <ErrorPanel error={keys.error} onRetry={() => keys.refetch()} context="API keys, list" /> : null}
       {keys.data && active.length === 0 ? (
         <EmptyState title="No keys yet" hint="Create one above to connect your Mac app." />
       ) : null}
