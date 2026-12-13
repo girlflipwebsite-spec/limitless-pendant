@@ -72,6 +72,18 @@ PAGE = """<!doctype html>
 <h1>Rememo Pendant</h1>
 
 <div class="card">
+  <h2>Pendant</h2>
+  <p>Check that the Pendant is connected and see its battery and storage. Reading only, nothing is changed.</p>
+  <div class="row">
+    <button id="pstatusBtn" onclick="runPendantStatus()">Check connection</button>
+    <button id="pscanBtn" onclick="runPendantScan()">Find nearby Pendants</button>
+  </div>
+  <div id="pendantStatus" class="status"></div>
+  <p class="dates">Using a second Pendant needs its own separate data folder so the two never get mixed up.
+  Ask the developer to set that up; it is not switched from this page.</p>
+</div>
+
+<div class="card">
   <h2>Sync</h2>
   <p>Downloads any new recordings from the Pendant. Never deletes anything from the device.</p>
   <div class="row">
@@ -283,6 +295,36 @@ function runBackupCheck() {
       el.textContent = result.lines.join('\\n');
     }, enable);
   }).catch(() => { enable(); statusEl.className = 'status err'; statusEl.textContent = LOST; });
+}
+
+function pendantJob(url, btnId, onDone) {
+  const btn = document.getElementById(btnId);
+  const el = document.getElementById('pendantStatus');
+  btn.disabled = true;
+  el.className = 'status';
+  el.textContent = 'Working...';
+  const enable = () => { btn.disabled = false; };
+  getJson(url, { method: 'POST' }).then(data => {
+    if (data.error) { enable(); el.className = 'status err'; el.textContent = data.error; return; }
+    poll(data.job_id, el, null, (e, r) => { enable(); onDone(e, r); }, enable);
+  }).catch(() => { enable(); el.className = 'status err'; el.textContent = LOST; });
+}
+function runPendantStatus() {
+  pendantJob('/pendant/status', 'pstatusBtn', (el, r) => {
+    el.className = 'status ok';
+    el.textContent = 'Connected.' +
+      (r.battery_percent != null ? ' Battery ' + r.battery_percent + '%' + (r.charging ? ' (charging)' : '') + '.' : '') +
+      (r.storage_used_percent != null ? ' Storage ' + r.storage_used_percent + '% used.' : '') +
+      (r.free_pages != null ? ' Free pages: ' + r.free_pages + ' of ' + r.total_pages + '.' : '');
+  });
+}
+function runPendantScan() {
+  pendantJob('/pendant/scan', 'pscanBtn', (el, r) => {
+    if (!r.pendants.length) { el.className = 'status err'; el.textContent = 'No Pendant found nearby. Tap it to wake it up.'; return; }
+    el.className = 'status ok';
+    el.textContent = r.pendants.map(p => p.name + (p.current ? ' (the one this app uses)' : ' (not used by this app)') +
+      (p.rssi != null ? ', signal ' + p.rssi : '')).join('\\n');
+  });
 }
 
 function runFree() {
@@ -684,6 +726,87 @@ def phone_info_route():
     port = url.port or (443 if url.scheme == "https" else 80)
     server = cfg.api_url if url.hostname not in ("localhost", "127.0.0.1") else f"{url.scheme}://{_lan_ip()}:{port}"
     return jsonify({"configured": True, "server_url": server, "api_key": cfg.api_key})
+
+
+# --- Pendant connection check (read-only) -------------------------------------
+
+_PENDANT_KEYS = ("sync", "free", "pendant-status", "pendant-scan")
+
+
+def _pendant_busy() -> bool:
+    """True while any job that talks to the Pendant is running (it only talks to one thing at a time)."""
+    from . import jobs
+
+    with jobs._lock:
+        return any(j.status == "running" and j.key in _PENDANT_KEYS for j in jobs._jobs.values())
+
+
+_BUSY_MSG = "The Pendant is busy right now (syncing or freeing space). Try again when that is finished."
+
+
+@app.route("/pendant/status", methods=["POST"])
+def pendant_status_route():
+    """Connects, reads battery and storage, disconnects. Sends only get_device_status."""
+    if _pendant_busy():
+        return jsonify({"error": _BUSY_MSG})
+
+    def task(job: Job) -> dict:
+        from .ble_client import PendantClient, resolve_pendant_address
+
+        async def run():
+            address = await resolve_pendant_address(job.log_line)
+            client = PendantClient(address, log=job.log_line)
+            if not await client.connect():
+                raise RuntimeError("Could not connect to the Pendant. Tap it to wake it up and try again.")
+            try:
+                st = await client.get_status()
+            finally:
+                await client.disconnect()
+            bat = st.get("battery") or {}
+            pages = st.get("storage_pages") or {}
+            return {
+                "address": address,
+                "battery_percent": bat.get("level"),
+                "charging": bat.get("charging"),
+                "storage_used_percent": st.get("storage_used_percent"),
+                "free_pages": pages.get("free"),
+                "total_pages": pages.get("total"),
+            }
+
+        try:
+            return asyncio.run(run())
+        except Exception as exc:
+            help_text = friendly_ble_error(exc)
+            if help_text is None:
+                raise
+            raise RuntimeError(help_text) from exc
+
+    job_id, started_new = start_job(task, key="pendant-status", params={})
+    return _job_response(job_id, started_new)
+
+
+@app.route("/pendant/scan", methods=["POST"])
+def pendant_scan_route():
+    """Lists Pendants in range. Read-only: saves and changes nothing."""
+    if _pendant_busy():
+        return jsonify({"error": _BUSY_MSG})
+
+    def task(job: Job) -> dict:
+        from .ble_client import scan_for_pendants
+
+        try:
+            saved = get_pendant_address()
+        except RuntimeError:
+            saved = None
+        found = [r for r in asyncio.run(scan_for_pendants(8.0)) if r.is_pendant]
+        return {"pendants": [
+            {"name": r.name or "Pendant", "address": r.address, "rssi": r.rssi,
+             "current": r.address == saved}
+            for r in found
+        ]}
+
+    job_id, started_new = start_job(task, key="pendant-scan", params={})
+    return _job_response(job_id, started_new)
 
 
 @app.route("/upload/status")

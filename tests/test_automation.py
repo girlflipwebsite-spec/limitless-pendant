@@ -66,3 +66,17 @@ def test_phone_info_uses_lan_address_not_localhost(monkeypatch):
     monkeypatch.setattr(webapp, "_lan_ip", lambda: "192.168.1.9")
     d = webapp.app.test_client().get("/phone/info").get_json()
     assert d["server_url"] == "http://192.168.1.9:8000" and d["api_key"] == "rm_x"
+
+
+def test_pendant_routes_refuse_while_the_pendant_is_busy(monkeypatch):
+    monkeypatch.setattr(webapp, "_pendant_busy", lambda: True)
+    c = webapp.app.test_client()
+    assert "busy" in c.post("/pendant/status").get_json()["error"]
+    assert "busy" in c.post("/pendant/scan").get_json()["error"]
+
+
+def test_pendant_card_is_on_the_page_and_scan_never_saves():
+    page = webapp.app.test_client().get("/").data.decode()
+    assert "Check connection" in page and "Find nearby Pendants" in page
+    import inspect
+    assert "save_pendant_address" not in inspect.getsource(webapp.pendant_scan_route)
