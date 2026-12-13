@@ -187,17 +187,20 @@ def test_gui_backup_check_route(tmp_path, monkeypatch):
     assert any("backup is complete" in line for line in job["result"]["lines"])
 
 
-def test_gui_free_storage_button_is_disabled_and_has_no_route(monkeypatch, tmp_path):
+def test_gui_free_storage_needs_typed_erase_and_never_clears_everything(monkeypatch, tmp_path):
     monkeypatch.setattr(webapp, "RECORDINGS_DIR", tmp_path)
     client = webapp.app.test_client()
 
-    page = client.get("/").data.decode()
-
-    assert 'id="freeBtn" disabled' in page
-    assert "onclick" not in page.split('id="freeBtn"')[1].split(">")[0]
-    # No server route exists that could free or erase device storage.
+    # Without the typed word nothing starts.
+    assert "error" in client.post("/free/start", data={"count": "1"}).get_json()
+    assert "error" in client.post("/free/start", data={"count": "1", "confirm": "erase"}).get_json()
+    assert "error" in client.post("/free/start", data={"count": "-3", "confirm": "ERASE"}).get_json()
+    # Automatic deleting cannot be switched on without the typed word either.
+    r = client.post("/auto/settings", data={"auto_delete": "1", "auto_sync": "1", "interval_min": "30"})
+    assert "error" in r.get_json()
+    # The only delete route is the guarded one; no clear-all / reset route exists.
     for rule in webapp.app.url_map.iter_rules():
-        assert not any(word in rule.rule.lower() for word in ("free", "delete", "erase", "clear")), rule.rule
+        assert not any(w in rule.rule.lower() for w in ("clear", "reset", "rekey", "firmware")), rule.rule
 
 
 def test_backup_check_never_touches_the_device():

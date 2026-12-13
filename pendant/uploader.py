@@ -296,6 +296,15 @@ def upload_pending(cfg: UploadConfig, log: Callable[[str], None] = print, *,
     return result
 
 
+def pending_recordings(recordings_dir: Path | None = None, state: UploadState | None = None) -> list[LocalRecording]:
+    """Saved recordings not yet in the cloud (respecting the saved start date)."""
+    state = state or UploadState()
+    cfg = load_config()
+    since = cfg.since if cfg else None
+    return [r for r in list_local_recordings(recordings_dir)
+            if r.key not in state.uploaded and not (since and r.key[:10] < since)]
+
+
 def status_lines(recordings_dir: Path | None = None, state: UploadState | None = None) -> list[str]:
     state = state or UploadState()
     local = list_local_recordings(recordings_dir)
