@@ -37,6 +37,7 @@ class SyncEngine {
     required this.transport,
     required this.log,
     required this.seen,
+    this.persist,
     this.commandTimeout = const Duration(seconds: 15),
     this.idleTimeout = const Duration(seconds: 30),
     this.firstPageTimeout = const Duration(seconds: 60),
@@ -47,6 +48,10 @@ class SyncEngine {
   final PendantTransport transport;
   final void Function(String) log;
   final SeenPages seen;
+
+  /// Called with the new recordings BEFORE the seen-page set is saved, so a
+  /// crash can never leave pages marked as seen but not stored anywhere.
+  final Future<void> Function(List<RecordingSummary>)? persist;
 
   /// How long to wait for a reply to each info/status/clock command.
   final Duration commandTimeout;
@@ -139,6 +144,7 @@ class SyncEngine {
       log('Download finished: ${_pages.length} pages in ${_clock.elapsed.inSeconds}s');
 
       _process(report);
+      await persist?.call(report.recordings);
       await seen.save();
     } finally {
       await notifSub.cancel();

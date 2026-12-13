@@ -48,6 +48,8 @@ class RecordingSummary {
     required this.opusBytes,
     required this.encryptedBytes,
     required this.sha256,
+    this.opusData,
+    this.pageSeqs = const [],
   });
 
   final int session;
@@ -57,6 +59,11 @@ class RecordingSummary {
   final int opusBytes;
   final int encryptedBytes;
   final String sha256;
+
+  /// The audio itself and the page seqs, kept so the app can save and upload
+  /// the recording. Not part of expected.json.
+  final Uint8List? opusData;
+  final List<int> pageSeqs;
 
   Map<String, Object?> toJson() => {
         'session': session,
@@ -80,6 +87,7 @@ class RecordingAssembler {
   int _encrypted = 0;
   int _pages = 0;
   int _firstTs = 0;
+  List<int> _seqs = [];
 
   void addPage(DownloadedPage page) {
     if (_pages > 0 && (_session != page.key.session || _run != page.key.run)) {
@@ -93,6 +101,7 @@ class RecordingAssembler {
         _firstTs = page.audio.absoluteTimestampMs;
       }
     }
+    _seqs.add(page.key.seq);
     _opus.add(page.audio.opusData);
     _encrypted += page.audio.encryptedBytes;
     _pages++;
@@ -109,6 +118,8 @@ class RecordingAssembler {
         opusBytes: bytes.length,
         encryptedBytes: _encrypted,
         sha256: sha256.convert(bytes).toString(),
+        opusData: Uint8List.fromList(bytes),
+        pageSeqs: _seqs,
       ));
     }
     _session = null;
@@ -116,6 +127,7 @@ class RecordingAssembler {
     _encrypted = 0;
     _pages = 0;
     _firstTs = 0;
+    _seqs = [];
   }
 
   List<RecordingSummary> finish() {

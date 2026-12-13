@@ -17,6 +17,8 @@ import '../log/spike_logger.dart';
 import '../sync/expected.dart';
 import '../sync/seen_pages.dart';
 import '../sync/sync_engine.dart';
+import '../upload/settings.dart';
+import '../upload/uploader.dart';
 
 /// Wires the pieces together for the single spike screen.
 class SpikeController extends ChangeNotifier {
@@ -30,6 +32,17 @@ class SpikeController extends ChangeNotifier {
   final AndroidKeepAlive _keepAlive = AndroidKeepAlive();
   bool _busy = false;
   bool get busy => _busy;
+
+  // --- user-facing app state (Home screen) ---
+  late AppSettings settings;
+  late PendingStore pending;
+  String status = 'Not connected';
+  String lastResult = '';
+  DateTime? lastSyncAt;
+  Timer? _autoTimer;
+  String get connectionName => _transport.state.name;
+
+  File get _settingsFile => File('${_docs.path}/settings.json');
 
   File get _autoResumeFile => File('${_docs.path}/auto_connect.flag');
 
@@ -46,6 +59,8 @@ class SpikeController extends ChangeNotifier {
     );
     final supervisor = ConnectionSupervisor(transport, logger.log);
     final c = SpikeController._(logger, docs, seen, transport, supervisor);
+    c.settings = await AppSettings.load(c._settingsFile);
+    c.pending = PendingStore(Directory('${docs.path}/pending_upload'));
     await c._init();
     return c;
   }
@@ -57,6 +72,8 @@ class SpikeController extends ChangeNotifier {
 
     _transport.connectionState.listen((s) {
       logger.log('Connection state: ${s.name}');
+      status = s == TransportState.connected ? 'Connected to your Pendant' : 'Pendant: ${s.name}';
+      notifyListeners();
       unawaited(_keepAlive.updateText('Pendant: ${s.name}'));
     });
 
@@ -67,6 +84,82 @@ class SpikeController extends ChangeNotifier {
       logger.log('Resuming automatic connection (Connect was tapped in an earlier run)');
       await _startConnection();
     }
+    _autoTimer = Timer.periodic(const Duration(minutes: 30), (_) => _autoTick());
+    unawaited(_autoTick());
+  }
+
+  @override
+  void dispose() {
+    _autoTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _autoTick() async {
+    if (!settings.autoSync || _busy || !settings.configured) return;
+    await syncAndUpload();
+  }
+
+  Future<void> saveSettings() async {
+    await settings.save(_settingsFile);
+    notifyListeners();
+  }
+
+  /// The one-button flow: connect if needed, download new recordings,
+  /// save them on the phone, upload them, report in plain words.
+  Future<void> syncAndUpload() async {
+    if (_busy) return;
+    await _run(() async {
+      try {
+        if (!_supervisor.isRunning) {
+          await _autoResumeFile.writeAsString('1');
+          await _startConnection();
+        }
+        status = 'Looking for your Pendant...';
+        notifyListeners();
+        final deadline = DateTime.now().add(const Duration(seconds: 60));
+        while (_transport.state != TransportState.connected) {
+          if (DateTime.now().isAfter(deadline)) {
+            status = 'Could not find the Pendant';
+            lastResult = 'Keep the Pendant close to the phone, tap it once, and try again.';
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+        }
+        status = 'Downloading recordings...';
+        notifyListeners();
+        final deviceId = await PendantIdStore(File('${_docs.path}/pendant_id.txt')).read() ?? 'phone';
+        final engine = SyncEngine(
+          transport: _transport,
+          log: logger.log,
+          seen: _seen,
+          persist: (recs) async {
+            for (final r in recs) {
+              await pending.save(r, 'phone-$deviceId');
+            }
+          },
+        );
+        final report = await engine.sync();
+        _reportEncryption(report);
+        final newCount = report.recordings.length;
+        lastSyncAt = DateTime.now();
+        if (settings.configured) {
+          status = 'Uploading to the cloud...';
+          notifyListeners();
+          final up = await Uploader(settings: settings, store: pending, log: logger.log).run();
+          lastResult = 'Found $newCount new recording(s). Cloud: $up'
+              '${up.error != null ? '\n${up.error}' : ''}'
+              '${report.interrupted ? '\nThe connection dropped; tap Sync again to continue.' : ''}';
+        } else {
+          lastResult = 'Found $newCount new recording(s), saved on this phone. '
+              'Add the server address in Settings to upload them.';
+        }
+        status = _transport.state == TransportState.connected ? 'Connected to your Pendant' : 'Done';
+      } catch (e) {
+        logger.log('Sync failed: $e');
+        status = 'Sync did not finish';
+        lastResult = '$e';
+      }
+    });
   }
 
   Future<void> _startConnection() async {

@@ -26,6 +26,13 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Rememo uses Bluetooth to connect to your Pendant and download its recordings, including while the app is in the background.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Rememo uploads your recordings to your own server on this network.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>
