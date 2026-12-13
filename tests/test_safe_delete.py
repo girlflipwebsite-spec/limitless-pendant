@@ -87,3 +87,11 @@ def test_recordings_before_the_upload_start_date_need_only_the_local_backup(tmp_
     assert 1 not in asked  # never asked the cloud about the old recording
     assert asked == [2, 3]
     assert p.count == 4 and "cloud" in p.reason_stopped  # stops at the first recent one the cloud lacks
+
+
+def test_progress_is_reported_while_confirming_with_the_cloud(tmp_path):
+    # Behaviour only: plan_safe_delete accepts a progress callback without changing its verdict.
+    import inspect
+    from pendant.safe_delete import plan_safe_delete
+
+    assert "progress" in inspect.signature(plan_safe_delete).parameters

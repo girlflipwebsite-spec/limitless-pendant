@@ -55,6 +55,7 @@ def plan_safe_delete(
     cloud_unknown: Optional[Callable[[int, int, list[int]], list]] = None,
     max_pages: int = 100_000,
     local_only_before: Optional[str] = None,
+    progress: Optional[Callable[[str], None]] = None,
 ) -> SafeDeletePlan:
     """cloud_unknown(session, run, seqs) -> the pages the server does NOT have
     (empty list = server has all). None means no cloud check (only for manual use).
@@ -98,6 +99,9 @@ def plan_safe_delete(
                     for i in range(0, len(seqs), CHUNK):
                         missing += cloud_unknown(g[0], g[1], seqs[i:i + CHUNK])
                     plan.groups_checked += 1
+                    if progress and plan.groups_checked % 100 == 0:
+                        progress(f"  ...confirmed {plan.groups_checked} recordings with the cloud, "
+                                 f"{plan.count} pages OK so far")
                     verdict[g] = (
                         "" if not missing
                         else f"the cloud does not have all of session {g[0]} run {g[1]} yet"
