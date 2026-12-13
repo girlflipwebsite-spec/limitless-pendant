@@ -488,6 +488,7 @@ def _free_task(job: Job, count, require_cloud: bool = False) -> dict:
     plan = plan_safe_delete(
         page_map, config.RECORDINGS_DIR, cloud_unknown=checker,
         local_only_before=cfg.since if cfg else None,
+        max_pages=count if count is not None else 100_000,
     )
     allowed = plan.count if count is None else min(count, plan.count)
     job.log_line(f"Safe to delete: {plan.count} page(s). "
