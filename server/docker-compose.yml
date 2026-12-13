@@ -16,6 +16,14 @@ services:
   api:
     <<: *app
     ports: ["8000:8000"]
+  web:
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+    environment:
+      REMEMO_SERVER_URL: http://api:8000
+    ports: ["3000:3000"]
+    depends_on: [api]
   worker:
     <<: *app
     command: ["sh", "-c", "rq worker rememo --url $$REDIS_URL"]

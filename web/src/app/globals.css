@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+/* Design tokens: docs/DESIGN_TOKENS.md. Components use these names, never raw hex. */
+@theme {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --color-background: #f6f6f3;
+  --color-card: #ffffff;
+  --color-border: #e4e4de;
+  --color-ink: #15171a;
+  --color-muted: #5b6068;
+  --color-accent: #0f766e;
+  --color-accent-light: #e3f1ef;
+  --color-warning-text: #9a4a06;
+  --color-warning-bg: #fff7e6;
+  --color-danger: #b3261e;
+  --radius-card: 14px;
+  --radius-btn: 10px;
+}
+
+body {
+  background: var(--color-background);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
