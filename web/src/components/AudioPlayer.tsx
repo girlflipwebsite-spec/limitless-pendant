@@ -38,7 +38,7 @@ export function AudioPlayer({ lifelogId, onTime, seekRequest }: Props) {
 
   if (isLoading) return <Skeleton className="h-14" />;
   if (error || !data) {
-    return <ErrorPanel title="Audio is not available" error={error ?? new Error("No audio URL")} onRetry={() => refetch()} context={`Audio for recording ${lifelogId}`} />;
+    return <ErrorPanel title="The audio is not available right now" error={error ?? new Error("No audio URL")} onRetry={() => refetch()} context={`Audio for recording ${lifelogId}`} />;
   }
   return (
     <div className="rounded-card bg-gradient-to-br from-accent-light to-background p-3 ring-1 ring-accent/10">
@@ -53,10 +53,10 @@ export function AudioPlayer({ lifelogId, onTime, seekRequest }: Props) {
           e.currentTarget.playbackRate = speed;
         }}
       >
-        Your browser cannot play this audio.
+        This browser cannot play the audio. Use the Download audio link instead.
       </audio>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1" role="group" aria-label="Playback speed">
+        <div className="flex items-center gap-1" role="group" aria-label="How fast to play">
           {SPEEDS.map((s) => (
             <button
               key={s}

@@ -9,10 +9,10 @@ import { IconBug, IconDay, IconExport, IconKey, IconLogout, IconPulse, IconSearc
 import { Button, CopyButton } from "./ui";
 
 const links = [
-  { href: "/", label: "Day", Icon: IconDay },
-  { href: "/search", label: "Search", Icon: IconSearch },
+  { href: "/", label: "Today", Icon: IconDay },
+  { href: "/search", label: "Find", Icon: IconSearch },
   { href: "/export", label: "Export", Icon: IconExport },
-  { href: "/api-keys", label: "API keys", Icon: IconKey },
+  { href: "/api-keys", label: "Devices", Icon: IconKey },
   { href: "/diagnostics", label: "Help", Icon: IconPulse },
 ];
 
@@ -24,11 +24,11 @@ function ServerPill() {
   const { data, isLoading } = useServerCheck();
   const ok = data?.reachable;
   const color = isLoading ? "bg-muted" : ok ? "bg-emerald-500" : "bg-danger";
-  const text = isLoading ? "Checking…" : ok ? "Server online" : "Server offline";
+  const text = isLoading ? "Checking…" : ok ? "Rememo is running" : "Rememo is not answering";
   return (
     <Link
       href="/diagnostics"
-      title={ok ? `Answers in ${data?.latencyMs} ms` : (data?.error ?? "")}
+      title={ok ? "Everything is connected. Tap for help." : "Tap for help"}
       className="flex min-h-9 items-center gap-2 rounded-btn px-3 text-xs text-muted hover:bg-accent-light"
     >
       <span className={`h-2 w-2 rounded-full ${color}`} />
@@ -41,14 +41,13 @@ function ReportSheet({ onClose }: { onClose: () => void }) {
   const { data } = useServerCheck();
   const report = buildReport(data ?? null);
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 md:items-center md:p-6" role="dialog" aria-modal="true" aria-label="Report a problem">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 md:items-center md:p-6" role="dialog" aria-modal="true" aria-label="Something not working?">
       <div className="max-h-[90vh] w-full max-w-2xl overflow-auto rounded-t-card bg-card p-5 shadow-xl md:rounded-card">
         <div className="mb-2 flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold">Report a problem</h2>
+            <h2 className="text-lg font-semibold">Something not working?</h2>
             <p className="text-sm text-muted">
-              Press <b>Copy report</b>, then paste it into your message to the developer. It has the recent errors and
-              server status. It does not include passwords, keys or transcript text.
+              Press <b>Copy report</b>, then paste it into a message to your developer. It has no passwords and no words from your recordings.
             </p>
           </div>
           <button onClick={onClose} aria-label="Close" className="flex min-h-11 min-w-11 items-center justify-center rounded-btn text-muted hover:bg-accent-light">
@@ -59,7 +58,7 @@ function ReportSheet({ onClose }: { onClose: () => void }) {
         <div className="mt-4 flex flex-wrap gap-2">
           <CopyButton variant="primary" label="Copy report" getText={() => buildReport(data ?? null)} />
           <Link href="/diagnostics" onClick={onClose} className="inline-flex min-h-11 items-center rounded-btn px-4 text-sm font-medium text-accent hover:bg-accent-light">
-            Open full diagnostics
+            Open the Help page
           </Link>
           <Button variant="ghost" onClick={onClose}>Close</Button>
         </div>
@@ -109,17 +108,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <ServerPill />
           <a
             href="http://127.0.0.1:5151"
+            title="Opens the page that connects to your Pendant and syncs it"
             target="_blank"
             rel="noreferrer"
             className="flex min-h-11 w-full items-center gap-3 rounded-btn px-3 text-sm text-muted hover:bg-accent-light hover:text-ink"
           >
-            <IconWave /> Pendant sync
+            <IconWave /> Sync my Pendant
           </a>
           <button
             onClick={() => setReporting(true)}
             className="flex min-h-11 w-full items-center gap-3 rounded-btn px-3 text-sm text-muted hover:bg-accent-light hover:text-ink"
           >
-            <IconBug /> Report a problem
+            <IconBug /> Something not working?
           </button>
           <button
             onClick={signOut}
@@ -137,7 +137,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           Rememo
         </span>
         <div className="flex items-center">
-          <button onClick={() => setReporting(true)} aria-label="Report a problem" className="flex min-h-11 min-w-11 items-center justify-center rounded-btn text-muted"><IconBug /></button>
+          <button onClick={() => setReporting(true)} aria-label="Something not working? Get help" title="Something not working?" className="flex min-h-11 min-w-11 items-center justify-center rounded-btn text-muted"><IconBug /></button>
           <button onClick={signOut} aria-label="Sign out" className="flex min-h-11 min-w-11 items-center justify-center rounded-btn text-muted"><IconLogout /></button>
         </div>
       </header>

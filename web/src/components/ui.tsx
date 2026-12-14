@@ -1,9 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { createContext, useCallback, useContext, useState } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { buildReport, copyText } from "@/lib/diag";
 import { ApiError } from "@/lib/errors";
+import { friendlyExportStatus, friendlyStatus } from "@/lib/friendly";
 import { IconAlert, IconCheck, IconCopy, IconRefresh } from "./icons";
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
@@ -31,22 +33,36 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   loading?: boolean;
 };
 
+const BUTTON_STYLES = {
+  primary: "bg-gradient-to-b from-accent-glow/90 to-accent text-white shadow-sm shadow-accent/30 hover:brightness-110 active:brightness-95",
+  secondary: "border border-border bg-card text-ink hover:bg-accent-light hover:border-accent/30",
+  ghost: "text-muted hover:bg-accent-light hover:text-ink",
+  danger: "border border-danger/40 bg-card text-danger hover:bg-warning-bg",
+};
+const BUTTON_BASE =
+  "inline-flex min-h-11 items-center justify-center gap-2 rounded-btn px-4 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50";
+
 export function Button({ variant = "primary", loading, className = "", disabled, children, ...props }: ButtonProps) {
-  const styles = {
-    primary: "bg-gradient-to-b from-accent-glow/90 to-accent text-white shadow-sm shadow-accent/30 hover:brightness-110 active:brightness-95",
-    secondary: "border border-border bg-card text-ink hover:bg-accent-light hover:border-accent/30",
-    ghost: "text-muted hover:bg-accent-light hover:text-ink",
-    danger: "border border-danger/40 bg-card text-danger hover:bg-warning-bg",
-  }[variant];
   return (
-    <button
-      {...props}
-      disabled={disabled || loading}
-      className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-btn px-4 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${styles} ${className}`}
-    >
+    <button {...props} disabled={disabled || loading} className={`${BUTTON_BASE} ${BUTTON_STYLES[variant]} ${className}`}>
       {loading ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden /> : null}
       {children}
     </button>
+  );
+}
+
+/** A link that looks like a button (for moving to another page). */
+export function LinkButton({
+  href,
+  variant = "primary",
+  className = "",
+  children,
+  ...rest
+}: { href: string; variant?: ButtonProps["variant"]; className?: string; children: ReactNode; "aria-label"?: string }) {
+  return (
+    <Link href={href} {...rest} className={`${BUTTON_BASE} ${BUTTON_STYLES[variant ?? "primary"]} ${className}`}>
+      {children}
+    </Link>
   );
 }
 
@@ -90,23 +106,17 @@ export function StatCard({ label, value, sub, icon }: { label: string; value: st
   );
 }
 
-export function StatusBadge({ status }: { status: string }) {
-  const map: Record<string, string> = {
-    ready: "bg-accent-light text-accent",
-    queued: "bg-warning-bg text-warning-text",
-    processing: "bg-warning-bg text-warning-text",
-    failed: "bg-danger/10 text-danger",
-  };
-  const label: Record<string, string> = {
-    ready: "Ready",
-    queued: "Waiting",
-    processing: "Transcribing",
-    failed: "Failed",
-  };
+export function StatusBadge({ status, kind = "recording" }: { status: string; kind?: "recording" | "export" }) {
+  const info = kind === "export" ? friendlyExportStatus(status) : friendlyStatus(status);
+  const tone = {
+    ok: "bg-accent-light text-accent",
+    wait: "bg-warning-bg text-warning-text",
+    bad: "bg-danger/10 text-danger",
+  }[info.tone];
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${map[status] ?? "bg-border text-muted"}`}>
-      {status === "processing" || status === "queued" ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" /> : null}
-      {label[status] ?? status}
+    <span title={info.hint} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${tone}`}>
+      {info.tone === "wait" ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" /> : null}
+      {info.label}
     </span>
   );
 }
@@ -169,10 +179,10 @@ export function CopyButton({
         const ok = await copyText(getText());
         if (ok) {
           setDone(true);
-          toast("Copied. Paste it in your message.");
+          toast("Copied. You can paste it now.");
           setTimeout(() => setDone(false), 2000);
         } else {
-          toast("Could not copy automatically. Select the text and copy it.", "error");
+          toast("Could not copy by itself. Select the text and copy it.", "error");
         }
       }}
     >
@@ -185,7 +195,7 @@ export function CopyButton({
 /** A problem shown in plain words, with the likely fix, Retry, and "Copy details" for the developer. */
 export function ErrorPanel({
   error,
-  title = "Something went wrong",
+  title = "Something did not work",
   onRetry,
   context,
 }: {
@@ -224,7 +234,7 @@ export function ErrorPanel({
                 <IconRefresh width={16} height={16} /> Try again
               </Button>
             ) : null}
-            <CopyButton getText={details} label="Copy details for support" className="min-h-9" />
+            <CopyButton getText={details} label="Copy details to send for help" className="min-h-9" />
           </div>
         </div>
       </div>

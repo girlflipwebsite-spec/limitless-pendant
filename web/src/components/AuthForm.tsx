@@ -7,9 +7,9 @@ import { IconCheck, IconWave } from "./icons";
 import { Button, ErrorNote, inputClass } from "./ui";
 
 const POINTS = [
-  "Your Pendant syncs by itself, every conversation saved.",
-  "Read, search and replay any moment of your day.",
-  "Private by design: your audio stays yours.",
+  "Your Pendant sends recordings by itself.",
+  "Read what was said and listen again any time.",
+  "Private: only you can see your recordings.",
 ];
 
 function Bars() {
@@ -45,13 +45,13 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       });
       const body = (await res.json().catch(() => ({}))) as { message?: string };
       if (!res.ok) {
-        setError(body.message ?? "Something went wrong. Please try again.");
+        setError(body.message ?? "That did not work. Please try again.");
         return;
       }
       router.replace("/");
       router.refresh();
     } catch {
-      setError("Cannot reach the server. Check your connection and try again.");
+      setError("We could not reach Rememo. Check your internet, or that the Rememo app is open, and try again.");
     } finally {
       setBusy(false);
     }
@@ -68,7 +68,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         </div>
         <div className="relative max-w-md">
           <Bars />
-          <h2 className="mt-8 text-4xl font-semibold leading-tight tracking-tight">Every conversation, remembered.</h2>
+          <h2 className="mt-8 text-4xl font-semibold leading-tight tracking-tight">Everything you said, remembered.</h2>
           <ul className="mt-8 space-y-4">
             {POINTS.map((t) => (
               <li key={t} className="flex items-start gap-3 text-white/90">
@@ -87,11 +87,11 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-accent-glow to-accent-dark text-white"><IconWave /></span>
             <span className="text-xl font-semibold tracking-tight">Rememo</span>
           </div>
-          <h1 className="text-3xl font-semibold tracking-tight">{isLogin ? "Welcome back" : "Create your account"}</h1>
-          <p className="mb-8 mt-2 text-muted">{isLogin ? "Sign in to see your recordings." : "It takes a minute. Your recordings stay private."}</p>
+          <h1 className="text-3xl font-semibold tracking-tight">{isLogin ? "Welcome back" : "Make your account"}</h1>
+          <p className="mb-8 mt-2 text-muted">{isLogin ? "Sign in to see your recordings." : "It takes about a minute. Your recordings stay private."}</p>
           <form onSubmit={submit} className="space-y-4">
             <div>
-              <label htmlFor="email" className="mb-1.5 block text-sm font-medium">Email</label>
+              <label htmlFor="email" className="mb-1.5 block text-sm font-medium">Your email</label>
               <input id="email" type="email" autoComplete="email" required placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} />
             </div>
             <div>
@@ -101,18 +101,22 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 <label className="flex min-h-11 items-center gap-2 text-sm text-muted">
                   <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} className="accent-[var(--color-accent)]" /> Show password
                 </label>
-                {!isLogin ? <span className="text-xs text-muted">At least 8 characters</span> : null}
+                {!isLogin ? <span className="text-xs text-muted">Use at least 8 letters or numbers</span> : null}
               </div>
             </div>
             {error ? <ErrorNote message={error} /> : null}
             <Button type="submit" loading={busy} className="w-full">
-              {isLogin ? "Sign in" : "Create account"}
+              {isLogin ? "Sign in" : "Make my account"}
             </Button>
+            <p className="flex items-start gap-2 rounded-btn bg-accent-light px-3 py-2 text-sm text-ink">
+              <IconCheck width={16} height={16} className="mt-0.5 shrink-0 text-accent" />
+              <span>You will stay signed in on this computer. Next time, just open Rememo and you are in.</span>
+            </p>
           </form>
           <p className="mt-6 text-center text-sm text-muted">
             {isLogin ? "New here? " : "Already have an account? "}
             <Link href={isLogin ? "/register" : "/login"} className="font-medium text-accent hover:underline">
-              {isLogin ? "Create an account" : "Sign in"}
+              {isLogin ? "Make an account" : "Sign in"}
             </Link>
           </p>
         </div>
