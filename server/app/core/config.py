@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     environment: str = "development"  # "production" refuses weak secrets
     secret_key: str = "change-me-in-production"
     access_token_minutes: int = 15
-    refresh_token_days: int = 30
+    refresh_token_days: int = 365
     cors_origins: str = ""  # comma separated
 
     # Object storage. "s3" (MinIO locally, any S3 endpoint in production) or "local".

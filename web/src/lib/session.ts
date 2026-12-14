@@ -17,7 +17,7 @@ export async function setTokens(pair: TokenPair): Promise<void> {
   const jar = await cookies();
   const base = { httpOnly: true, sameSite: "lax" as const, secure, path: "/" };
   jar.set(ACCESS_COOKIE, pair.access_token, { ...base, maxAge: 60 * 15 });
-  jar.set(REFRESH_COOKIE, pair.refresh_token, { ...base, maxAge: 60 * 60 * 24 * 30 });
+  jar.set(REFRESH_COOKIE, pair.refresh_token, { ...base, maxAge: 60 * 60 * 24 * 365 });
 }
 
 export async function clearTokens(): Promise<void> {

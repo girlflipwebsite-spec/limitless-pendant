@@ -107,6 +107,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
         <div className="mt-auto space-y-1 border-t border-border p-3">
           <ServerPill />
+          <a
+            href="http://127.0.0.1:5151"
+            target="_blank"
+            rel="noreferrer"
+            className="flex min-h-11 w-full items-center gap-3 rounded-btn px-3 text-sm text-muted hover:bg-accent-light hover:text-ink"
+          >
+            <IconWave /> Pendant sync
+          </a>
           <button
             onClick={() => setReporting(true)}
             className="flex min-h-11 w-full items-center gap-3 rounded-btn px-3 text-sm text-muted hover:bg-accent-light hover:text-ink"

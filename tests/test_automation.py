@@ -108,3 +108,11 @@ def test_overview_route_and_status_memory(tmp_path, monkeypatch):
     webapp._remember_status({"free": 25, "total": 100})
     seen = client.get("/overview").get_json()
     assert seen["storage"]["free"] == 25 and seen["storage"]["total"] == 100
+
+
+def test_timing_text_shows_where_the_time_went():
+    from pendant import webapp
+
+    assert webapp._timing_text({"download_s": 132, "upload_s": 14}) == " (download 2m 12s, upload 14s)"
+    assert webapp._timing_text({"download_s": 9}) == " (download 9s)"
+    assert webapp._timing_text({}) == ""

@@ -13,6 +13,7 @@ separate process rather than in a thread of this server - see pendant/jobs.py.
 """
 
 import asyncio
+import time
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_file
@@ -532,6 +533,7 @@ def _sync_task(job: Job, want_upload: bool = True) -> dict:
                 recorder.close_quietly()
             await client.disconnect()
 
+    started = time.time()
     try:
         summary = asyncio.run(run())
     except Exception as exc:
@@ -539,10 +541,13 @@ def _sync_task(job: Job, want_upload: bool = True) -> dict:
         if help_text is None:
             raise
         raise RuntimeError(help_text) from exc
+    summary["download_s"] = round(time.time() - started)
     if want_upload:
         from .uploader import safe_upload_after_sync
 
+        upload_started = time.time()
         up = safe_upload_after_sync(job.log_line)
+        summary["upload_s"] = round(time.time() - upload_started)
         if up is not None:
             summary["upload"] = up.summary()
             summary["upload_failed"] = len(up.failed)
@@ -687,6 +692,20 @@ def _wait(job_id: str) -> Job:
         time.sleep(2)
 
 
+def _timing_text(summary: dict) -> str:
+    """' (download 2m 12s, upload 14s)' so a slow cycle shows where the time went."""
+    def fmt(seconds: int) -> str:
+        minutes, sec = divmod(int(seconds), 60)
+        return f"{minutes}m {sec}s" if minutes else f"{sec}s"
+
+    parts = []
+    if "download_s" in summary:
+        parts.append(f"download {fmt(summary['download_s'])}")
+    if "upload_s" in summary:
+        parts.append(f"upload {fmt(summary['upload_s'])}")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 def _auto_cycle(settings: dict) -> None:
     """One automatic round: sync (+ upload), then, only if approved, delete."""
     from .automation import auto_delete_blockers
@@ -701,6 +720,7 @@ def _auto_cycle(settings: dict) -> None:
     _auto_state["message"] = (
         f"Automatic sync OK: {summary.get('pages_new', 0)} new pages, "
         f"{summary.get('recordings_saved', 0)} recordings saved."
+        f"{_timing_text(summary)}"
     )
     if summary.get("upload_failed"):
         # e.g. the cloud server was still starting after a reboot: look again soon.
