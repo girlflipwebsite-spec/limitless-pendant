@@ -52,24 +52,43 @@ PAGE = """<!doctype html>
 <meta charset="utf-8">
 <title>Rememo Pendant</title>
 <style>
-  body { font-family: -apple-system, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #222; }
-  h1 { font-size: 1.4rem; }
-  h2 { font-size: 1.1rem; margin-top: 2rem; }
-  button { background: #222; color: #fff; border: none; padding: 0.6rem 1.2rem; border-radius: 6px; cursor: pointer; font-size: 0.95rem; }
-  button:disabled { background: #999; cursor: default; }
-  input[type=date], select { padding: 0.4rem; border-radius: 6px; border: 1px solid #ccc; }
-  .row { display: flex; gap: 0.75rem; align-items: center; margin: 0.75rem 0; flex-wrap: wrap; }
-  .card { border: 1px solid #ddd; border-radius: 10px; padding: 1rem 1.25rem; margin-top: 1rem; }
-  .status { font-size: 0.9rem; color: #555; white-space: pre-wrap; }
-  .log { display: none; font-size: 0.75rem; color: #555; background: #f6f6f6; border-radius: 6px; padding: 0.5rem; max-height: 10rem; overflow: auto; white-space: pre-wrap; }
-  .ok { color: #1a7f37; }
-  .err { color: #c0392b; }
-  a.download { display: inline-block; margin-top: 0.5rem; }
-  .dates { font-size: 0.85rem; color: #666; }
+  :root { --accent: #0f766e; --accent-dark: #0a5a54; --glow: #14a89c; --ink: #15171a; --muted: #5b6068; --line: #e4e4de; --bg: #f6f6f3; }
+  * { box-sizing: border-box; }
+  body { font-family: Inter, -apple-system, "Segoe UI", sans-serif; max-width: 760px; margin: 0 auto; padding: 1.5rem 1rem 4rem; color: var(--ink);
+         background: radial-gradient(900px 420px at 85% -10%, rgba(20,168,156,.10), transparent 60%), var(--bg); line-height: 1.45; }
+  .brand { display: flex; align-items: center; gap: .75rem; margin-bottom: 1.25rem; }
+  .logo { width: 44px; height: 44px; border-radius: 12px; background: linear-gradient(135deg, var(--glow), var(--accent-dark)); display: flex; align-items: center; justify-content: center; gap: 3px; box-shadow: 0 6px 16px -4px rgba(15,118,110,.5); }
+  .logo i { display: block; width: 3px; border-radius: 2px; background: #fff; }
+  h1 { font-size: 1.5rem; margin: 0; letter-spacing: -0.02em; }
+  .tag { font-size: .85rem; color: var(--muted); margin: 0; }
+  h2 { font-size: 1rem; margin: 0 0 .5rem; letter-spacing: -0.01em; }
+  p { margin: .4rem 0; }
+  button { background: linear-gradient(180deg, var(--glow), var(--accent)); color: #fff; border: none; padding: .65rem 1.2rem; min-height: 42px; border-radius: 10px; cursor: pointer; font-size: .92rem; font-weight: 600; font-family: inherit;
+           box-shadow: 0 2px 6px -1px rgba(15,118,110,.35); transition: filter .15s, transform .05s; }
+  button:hover { filter: brightness(1.08); }
+  button:active { transform: translateY(1px); }
+  button:disabled { background: #b9bfc0; box-shadow: none; cursor: default; }
+  input[type=date], input[type=text], input[type=number], input[type=password], select { padding: .55rem .7rem; min-height: 40px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font: inherit; }
+  input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .row { display: flex; gap: .75rem; align-items: center; margin: .75rem 0; flex-wrap: wrap; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 1.15rem 1.35rem; margin-top: 1rem;
+          box-shadow: 0 1px 2px rgba(21,23,26,.04), 0 4px 16px -6px rgba(21,23,26,.08); }
+  .status { font-size: .9rem; color: var(--muted); white-space: pre-wrap; }
+  .log { display: none; font-family: ui-monospace, Menlo, monospace; font-size: .74rem; color: #3b4047; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: .6rem; max-height: 10rem; overflow: auto; white-space: pre-wrap; }
+  .ok { color: #0f766e; }
+  .err { color: #b3261e; }
+  a { color: var(--accent); }
+  a.download { display: inline-block; margin-top: .5rem; font-weight: 600; }
+  .dates { font-size: .85rem; color: var(--muted); }
+  #glanceCard { border-color: rgba(15,118,110,.25); background: linear-gradient(180deg, #fff, #f1f8f7); }
+  #liveCard { border-color: rgba(20,168,156,.5); }
 </style>
 </head>
 <body>
-<h1>Rememo Pendant</h1>
+<div class="brand">
+  <div class="logo" aria-hidden="true"><i style="height:10px"></i><i style="height:20px"></i><i style="height:26px"></i><i style="height:16px"></i><i style="height:22px"></i></div>
+  <div><h1>Rememo Pendant</h1><p class="tag">Keeps your Pendant synced, backed up and free.</p></div>
+</div>
 
 <div class="card" id="glanceCard">
   <h2>At a glance</h2>
@@ -655,7 +674,7 @@ def free_start_route():
 
 # --- automatic mode -----------------------------------------------------------
 
-_auto_state = {"message": "Automatic sync is off.", "last_job": None}
+_auto_state = {"message": "Waiting for the first automatic run.", "last_job": None}
 
 
 def _wait(job_id: str) -> Job:
