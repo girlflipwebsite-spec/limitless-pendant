@@ -976,7 +976,9 @@ def export_audio_route():
 
 
 _JOB_TITLES = {"sync": "Syncing the Pendant", "free": "Freeing Pendant storage",
-               "pendant-status": "Checking the Pendant", "pendant-scan": "Looking for Pendants"}
+               "pendant-status": "Checking the Pendant", "pendant-scan": "Looking for Pendants",
+               "export:transcript": "Making a transcript", "export:audio": "Making combined audio",
+               "upload": "Uploading to the cloud", "backup": "Checking the backup"}
 
 
 @app.route("/activity")
