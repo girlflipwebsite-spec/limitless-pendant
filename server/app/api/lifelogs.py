@@ -103,6 +103,33 @@ def lifelog_audio_url(
     return {"url": storage.signed_url(rec.ogg_key, f"rememo-{rec.id}.ogg")}
 
 
+@router.get("/lifelogs/{lifelog_id}/audio.wav")
+def lifelog_audio_wav(
+    lifelog_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    storage: Storage = Depends(get_storage),
+):
+    """The recording as 16 kHz mono WAV, for phones: iOS cannot play Ogg Opus.
+    Sent as a file so players can seek (range requests)."""
+    rec = lifelogs.get_recording(db, user, lifelog_id)
+    if rec.status != STATUS_READY or not rec.ogg_key:
+        raise NotFound("Audio is not ready yet")
+    start = rec.first_absolute_timestamp_ms
+    out = audio_range.temp_path(".wav")
+    try:
+        audio_range.build_audio_file(db, storage, user, start, start + max(rec.duration_ms, 1), "wav", out)
+    except Exception:
+        Path(out).unlink(missing_ok=True)
+        raise
+    return FileResponse(
+        out,
+        media_type="audio/wav",
+        filename=f"rememo-{rec.id}.wav",
+        background=BackgroundTask(lambda: Path(out).unlink(missing_ok=True)),
+    )
+
+
 @router.get("/download-audio")
 def download_audio(
     startMs: int,

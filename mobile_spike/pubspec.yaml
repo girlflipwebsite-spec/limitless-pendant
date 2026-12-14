@@ -43,6 +43,7 @@ dependencies:
   flutter_foreground_task: ^11.0.3
   crypto: ^3.0.8
   fixnum: ^1.1.1
+  just_audio: ^0.10.6
 
 dev_dependencies:
   flutter_test:

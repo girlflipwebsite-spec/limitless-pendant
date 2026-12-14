@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../background/android_service.dart';
+import '../api/cloud_api.dart';
 import '../ble/ble_transport.dart';
 import '../ble/connection_supervisor.dart';
 import '../ble/pendant_transport.dart';
@@ -40,6 +41,8 @@ class SpikeController extends ChangeNotifier {
   String lastResult = '';
   DateTime? lastSyncAt;
   Timer? _autoTimer;
+  /// Bumped after every sync so lists on screen reload.
+  int dataVersion = 0;
   String get connectionName => _transport.state.name;
 
   File get _settingsFile => File('${_docs.path}/settings.json');
@@ -84,7 +87,7 @@ class SpikeController extends ChangeNotifier {
       logger.log('Resuming automatic connection (Connect was tapped in an earlier run)');
       await _startConnection();
     }
-    _autoTimer = Timer.periodic(const Duration(minutes: 30), (_) => _autoTick());
+    _scheduleAuto();
     unawaited(_autoTick());
   }
 
@@ -94,6 +97,52 @@ class SpikeController extends ChangeNotifier {
     super.dispose();
   }
 
+  void _scheduleAuto() {
+    _autoTimer?.cancel();
+    _autoTimer = Timer.periodic(Duration(minutes: settings.syncEveryMin), (_) => _autoTick());
+  }
+
+  /// The cloud connection for lists and audio, or null until the user signs in.
+  CloudApi? get api => settings.configured
+      ? CloudApi(serverUrl: settings.serverUrl, apiKey: settings.apiKey)
+      : null;
+
+  Future<void> signIn({
+    required String serverUrl,
+    required String email,
+    required String password,
+    bool createAccount = false,
+  }) async {
+    final url = normalizeUrl(serverUrl);
+    final key = await CloudApi.signIn(
+      serverUrl: url,
+      email: email,
+      password: password,
+      createAccount: createAccount,
+    );
+    settings
+      ..serverUrl = url
+      ..apiKey = key
+      ..email = email.trim();
+    await saveSettings();
+    dataVersion++;
+    notifyListeners();
+    unawaited(_autoTick());
+  }
+
+  /// Makes the lists on screen reload (pull to refresh).
+  void refreshLists() {
+    dataVersion++;
+    notifyListeners();
+  }
+
+  Future<void> signOut() async {
+    settings
+      ..apiKey = ''
+      ..email = '';
+    await saveSettings();
+  }
+
   Future<void> _autoTick() async {
     if (!settings.autoSync || _busy || !settings.configured) return;
     await syncAndUpload();
@@ -101,6 +150,7 @@ class SpikeController extends ChangeNotifier {
 
   Future<void> saveSettings() async {
     await settings.save(_settingsFile);
+    _scheduleAuto();
     notifyListeners();
   }
 
@@ -154,6 +204,7 @@ class SpikeController extends ChangeNotifier {
               'Add the server address in Settings to upload them.';
         }
         status = _transport.state == TransportState.connected ? 'Connected to your Pendant' : 'Done';
+        dataVersion++;
       } catch (e) {
         logger.log('Sync failed: $e');
         status = 'Sync did not finish';

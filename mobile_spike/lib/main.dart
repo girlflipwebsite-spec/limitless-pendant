@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app/spike_controller.dart';
-import 'ui/home_screen.dart';
+import 'ui/app_shell.dart';
+import 'ui/sign_in_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -18,7 +19,12 @@ class SpikeApp extends StatelessWidget {
     return MaterialApp(
       title: 'Rememo',
       theme: ThemeData(colorSchemeSeed: const Color(0xFF0F766E), useMaterial3: true),
-      home: HomeScreen(controller: controller),
+      home: ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) => controller.settings.configured
+            ? AppShell(controller: controller)
+            : SignInScreen(onSignIn: controller.signIn),
+      ),
     );
   }
 }

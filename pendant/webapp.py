@@ -145,7 +145,7 @@ PAGE = """<!doctype html>
 
 <div class="card">
   <h2>Phone setup</h2>
-  <p>In the Rememo phone app, tap the gear and enter these two values (the phone must be on the same Wi-Fi as this Mac).</p>
+  <p>Open the Rememo phone app and type the server address below, then sign in with the same email and password you use on the Rememo web page. The phone must be on the same Wi-Fi as this Mac.</p>
   <div id="phoneInfo" class="status">Checking...</div>
 </div>
 
@@ -422,7 +422,7 @@ function runFree() {
 function refreshPhone() {
   getJson('/phone/info').then(d => {
     document.getElementById('phoneInfo').textContent = d.configured
-      ? 'Server address:  ' + d.server_url + '\\nAPI key:  ' + d.api_key
+      ? 'Server address:  ' + d.server_url
       : 'Cloud upload is not set up on this Mac yet (python -m pendant.cli login).';
   }).catch(() => {});
 }

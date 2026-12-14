@@ -110,3 +110,16 @@ def test_download_audio_window(client, auth):
         "/v1/download-audio", headers=auth, params={"startMs": ms(1, 9), "endMs": ms(1, 9) + 500}
     )
     assert inside.status_code == 200  # a window can start inside a recording
+
+
+def test_lifelog_audio_wav_for_phones(client, auth, auth2):
+    seed(client, auth)
+    first = client.get("/v1/lifelogs", headers=auth, params={"date": "2026-12-01", "timezone": "UTC"})
+    lid = first.json()["data"]["lifelogs"][0]["id"]
+    r = client.get(f"/v1/lifelogs/{lid}/audio.wav", headers=auth)
+    assert r.status_code == 200 and r.content[:4] == b"RIFF" and r.headers["content-type"] == "audio/wav"
+    with wave.open(io.BytesIO(r.content)) as w:
+        assert w.getnchannels() == 1 and w.getframerate() == 16000
+    # Someone else's recording is invisible.
+    assert client.get(f"/v1/lifelogs/{lid}/audio.wav", headers=auth2).status_code == 404
+    assert client.get(f"/v1/lifelogs/{lid}/audio.wav").status_code == 401
