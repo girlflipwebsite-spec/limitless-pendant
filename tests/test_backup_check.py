@@ -117,11 +117,13 @@ def test_unreadable_metadata_is_reported_not_crashed_on(tmp_path):
 
 
 def test_decode_check_passes_and_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     state, rec_dir, _ = _sync(tmp_path, [_page(1, 1, 0), _page(2, 1, 0)])
 
     monkeypatch.setattr(opus_decoder, "decode_opus_bytes", lambda data: (b"pcm", DecodeStats(frame_count=4)))
     ok = verify_backup(state, rec_dir, decode=True)
     assert ok.ok and ok.decode_checked
+    (tmp_path / "decode_ok.json").unlink()  # forget what decoded fine, so the bad decoder is really used
 
     monkeypatch.setattr(opus_decoder, "decode_opus_bytes", lambda data: (b"", DecodeStats(frame_count=0)))
     bad = verify_backup(state, rec_dir, decode=True)
@@ -130,6 +132,7 @@ def test_decode_check_passes_and_fails(tmp_path, monkeypatch):
 
 
 def test_decode_unavailable_is_said_out_loud_not_faked(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     state, rec_dir, _ = _sync(tmp_path, [_page(1, 1, 0)])
 
     def no_libopus(data):
@@ -210,3 +213,34 @@ def test_backup_check_never_touches_the_device():
     assert protocol.ALLOWED_COMMANDS == frozenset(
         {"get_device_info", "get_device_status", "set_current_time", "download_flash_pages"}
     )
+
+
+def test_files_that_already_decoded_are_not_decoded_again(tmp_path, monkeypatch):
+    from pendant import backup_check, config, opus_decoder
+    import json
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    rec = tmp_path / "recordings" / "2026-12-01"
+    rec.mkdir(parents=True)
+    (rec / "a.opus").write_bytes(b"x" * 10)
+    (rec / "a.json").write_text(json.dumps({"session": 1, "run": 1, "page_count": 1, "opus_bytes": 10}))
+
+    class FakeState:
+        def keys(self):
+            from types import SimpleNamespace
+            return [SimpleNamespace(session=1, run=1, seq=0)]
+
+    calls = []
+
+    class Stats:
+        frame_count = 5
+
+    def fake_decode(data):
+        calls.append(1)
+        return b"", Stats()
+
+    monkeypatch.setattr(opus_decoder, "decode_opus_bytes", fake_decode)
+    for _ in range(2):
+        report = backup_check.verify_backup(FakeState(), tmp_path / "recordings", decode=True)
+        assert report.ok
+    assert len(calls) == 1

@@ -142,6 +142,12 @@ def verify_backup(
 
     decode_fn = None
     decoded_files = 0
+    cache_path = config.DATA_DIR / "decode_ok.json"
+    try:
+        decode_ok = set(json.loads(cache_path.read_text())) if decode and cache_path.exists() else set()
+    except (OSError, ValueError):
+        decode_ok = set()
+    cache_dirty = False
     if decode:
         try:
             from .opus_decoder import decode_opus_bytes
@@ -177,6 +183,11 @@ def verify_backup(
                 f"{opus_path.name}: size is {actual} bytes, expected {expected_bytes}"
             )
             continue
+        # A file that already decoded fine, and has not changed since, is not decoded again.
+        cache_key = f"{opus_path.parent.name}/{opus_path.name}:{actual}:{opus_path.stat().st_mtime_ns}"
+        if decode_fn is not None and cache_key in decode_ok:
+            decoded_files += 1
+            continue
         if decode_fn is not None:
             log(f"Decoding {opus_path.parent.name}/{opus_path.name} ...")
             try:
@@ -189,6 +200,15 @@ def verify_backup(
             decoded_files += 1
             if stats.frame_count == 0:
                 group.problems.append(f"{opus_path.name}: no audio frames could be decoded")
+            else:
+                decode_ok.add(cache_key)
+                cache_dirty = True
+
+    if cache_dirty:
+        try:
+            cache_path.write_text(json.dumps(sorted(decode_ok)))
+        except OSError:
+            pass
 
     for group in groups.values():
         if group.pages_saved < group.pages_seen:

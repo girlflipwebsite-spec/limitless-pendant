@@ -71,6 +71,11 @@ PAGE = """<!doctype html>
 <body>
 <h1>Rememo Pendant</h1>
 
+<div class="card" id="glanceCard">
+  <h2>At a glance</h2>
+  <div id="glance" class="status">Loading...</div>
+</div>
+
 <div class="card" id="liveCard" style="display:none">
   <h2>Working right now</h2>
   <div id="liveText" class="status"></div>
@@ -212,6 +217,24 @@ function refreshLive() {
     el.scrollTop = el.scrollHeight;
   }).catch(() => {});
 }
+function refreshGlance() {
+  getJson('/overview').then(d => {
+    const lines = [];
+    if (d.storage) {
+      const pct = Math.round(100 * d.storage.free / d.storage.total);
+      const when = new Date(d.storage.time * 1000).toLocaleString();
+      lines.push('Pendant storage: ' + pct + '% free (last seen ' + when + ')');
+    } else {
+      lines.push('Pendant storage: not read yet. Press Check connection when nothing is running.');
+    }
+    lines.push(d.auto_on ? 'Automatic mode is ON. It syncs, uploads and frees space by itself.' : 'Automatic mode is OFF.');
+    lines.push('Last automatic result: ' + d.message);
+    if (d.auto_on && d.next_run_in_min !== null) lines.push('Next automatic run in about ' + d.next_run_in_min + ' min.');
+    document.getElementById('glance').textContent = lines.join('\\n');
+  }).catch(() => {});
+}
+setInterval(refreshGlance, 5000);
+refreshGlance();
 setInterval(refreshLive, 2000);
 refreshLive();
 
@@ -599,6 +622,7 @@ def _free_task(job: Job, count, require_cloud: bool = False) -> dict:
             raise
         raise RuntimeError(help_text) from exc
     before, after = result.before, result.after or result.before
+    _remember_status(after)
     return {
         "ok": result.ok,
         "deleted": result.deleted,
@@ -767,6 +791,41 @@ def _pendant_busy() -> bool:
         return any(j.status == "running" and j.key in _PENDANT_KEYS for j in jobs._jobs.values())
 
 
+def _remember_status(pages) -> None:
+    """Keeps the last storage numbers we saw, so the page can always show them."""
+    import json
+    import time
+
+    try:
+        if pages and pages.get("total"):
+            (config.DATA_DIR / "last_pendant_status.json").write_text(json.dumps(
+                {"time": time.time(), "free": int(pages["free"]), "total": int(pages["total"])}))
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+
+
+@app.route("/overview")
+def overview_route():
+    """One plain summary for the top of the page: storage, what happened last, what happens next."""
+    import json
+
+    from .automation import load_settings
+
+    last = None
+    try:
+        last = json.loads((config.DATA_DIR / "last_pendant_status.json").read_text())
+    except (OSError, ValueError):
+        pass
+    settings = load_settings()
+    nxt = _get_runner().next_run_in(settings)
+    return jsonify({
+        "storage": last,
+        "auto_on": bool(settings["auto_sync"]),
+        "message": _auto_state["message"],
+        "next_run_in_min": None if nxt is None else int(nxt // 60),
+    })
+
+
 _BUSY_MSG = "The Pendant is busy right now (syncing or freeing space). Try again when that is finished."
 
 
@@ -790,6 +849,7 @@ def pendant_status_route():
                 await client.disconnect()
             bat = st.get("battery") or {}
             pages = st.get("storage_pages") or {}
+            _remember_status(pages)
             return {
                 "address": address,
                 "battery_percent": bat.get("level"),
