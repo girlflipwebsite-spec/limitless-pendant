@@ -796,6 +796,8 @@ def _remember_status(pages) -> None:
     import json
     import time
 
+    from . import config
+
     try:
         if pages and pages.get("total"):
             (config.DATA_DIR / "last_pendant_status.json").write_text(json.dumps(
@@ -809,6 +811,7 @@ def overview_route():
     """One plain summary for the top of the page: storage, what happened last, what happens next."""
     import json
 
+    from . import config
     from .automation import load_settings
 
     last = None

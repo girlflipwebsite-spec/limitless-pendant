@@ -94,3 +94,17 @@ def test_runner_retries_soon_when_the_pendant_was_not_reachable():
     # same arithmetic as the loop
     r.last_run = time.time() - settings["interval_min"] * 60 + automation.RETRY_SEC
     assert 0 < r.next_run_in(settings) <= automation.RETRY_SEC
+
+
+def test_overview_route_and_status_memory(tmp_path, monkeypatch):
+    from pendant import config, webapp
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    client = webapp.app.test_client()
+
+    empty = client.get("/overview")
+    assert empty.status_code == 200 and empty.get_json()["storage"] is None
+
+    webapp._remember_status({"free": 25, "total": 100})
+    seen = client.get("/overview").get_json()
+    assert seen["storage"]["free"] == 25 and seen["storage"]["total"] == 100
