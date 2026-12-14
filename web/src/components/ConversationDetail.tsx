@@ -34,15 +34,16 @@ export function ConversationDetail({ log, onBack }: { log: Lifelog; onBack?: () 
           <IconChevronLeft width={18} height={18} /> Back to list
         </button>
       ) : null}
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-semibold tracking-tight">{log.title}</h2>
-          <p className="text-sm text-muted">
-            {clockTime(log.startTime)} – {clockTime(log.endTime)} · {formatDuration(log.durationMs)}
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-3xl font-semibold tabular-nums tracking-tight">{clockTime(log.startTime)}</p>
+          <p className="mt-0.5 text-sm text-muted">
+            until {clockTime(log.endTime)} · {formatDuration(log.durationMs)}
           </p>
         </div>
         <StatusBadge status={log.status} />
       </div>
+      <h2 className="mb-4 text-lg font-semibold leading-snug tracking-tight">{log.title}</h2>
 
       {log.status === "ready" ? (
         <AudioPlayer lifelogId={log.id} onTime={setCurrent} seekRequest={seek} />

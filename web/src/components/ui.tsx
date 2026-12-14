@@ -8,7 +8,7 @@ import { IconAlert, IconCheck, IconCopy, IconRefresh } from "./icons";
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <div className={`rounded-card border border-border bg-card p-5 shadow-[0_1px_2px_rgba(21,23,26,0.04)] ${className}`}>
+    <div className={`rounded-card border border-border bg-card p-5 shadow-card ${className}`}>
       {children}
     </div>
   );
@@ -33,7 +33,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 
 export function Button({ variant = "primary", loading, className = "", disabled, children, ...props }: ButtonProps) {
   const styles = {
-    primary: "bg-accent text-white shadow-sm hover:brightness-110 active:brightness-95",
+    primary: "bg-gradient-to-b from-accent-glow/90 to-accent text-white shadow-sm shadow-accent/30 hover:brightness-110 active:brightness-95",
     secondary: "border border-border bg-card text-ink hover:bg-accent-light hover:border-accent/30",
     ghost: "text-muted hover:bg-accent-light hover:text-ink",
     danger: "border border-danger/40 bg-card text-danger hover:bg-warning-bg",
@@ -77,13 +77,15 @@ export function EmptyState({ title, hint, icon }: { title: string; hint?: string
 
 export function StatCard({ label, value, sub, icon }: { label: string; value: string; sub?: string; icon?: ReactNode }) {
   return (
-    <div className="rounded-card border border-border bg-card p-4 shadow-[0_1px_2px_rgba(21,23,26,0.04)]">
-      <div className="flex items-center justify-between text-muted">
-        <span className="text-xs font-medium uppercase tracking-wide">{label}</span>
-        {icon}
+    <div className="flex flex-col items-start gap-2 rounded-card border border-border bg-card p-3 shadow-card sm:flex-row sm:items-center sm:gap-4 sm:p-4">
+      {icon ? (
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-light text-accent sm:h-11 sm:w-11">{icon}</span>
+      ) : null}
+      <div className="min-w-0">
+        <p className="text-[10px] font-medium uppercase tracking-wide text-muted sm:text-xs">{label}</p>
+        <p className="text-xl font-semibold tabular-nums leading-tight sm:text-2xl">{value}</p>
+        {sub ? <p className="text-xs text-muted">{sub}</p> : null}
       </div>
-      <p className="mt-2 text-2xl font-semibold tabular-nums">{value}</p>
-      {sub ? <p className="mt-0.5 text-xs text-muted">{sub}</p> : null}
     </div>
   );
 }

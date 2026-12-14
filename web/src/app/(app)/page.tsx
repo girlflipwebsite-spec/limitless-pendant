@@ -3,8 +3,9 @@
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { ConversationDetail } from "@/components/ConversationDetail";
-import { IconClock, IconMic } from "@/components/icons";
-import { Button, Card, EmptyState, ErrorPanel, PageHeader, Skeleton, StatCard, StatusBadge, inputClass } from "@/components/ui";
+import { DayStrip } from "@/components/DayStrip";
+import { IconClock, IconMic, IconWave } from "@/components/icons";
+import { Button, EmptyState, ErrorPanel, PageHeader, Skeleton, StatCard, StatusBadge, inputClass } from "@/components/ui";
 import { useLifelogs } from "@/hooks/useLifelogs";
 import {
   addDays, clockTime, dayOfMonth, formatDayLong, formatDuration, hourHeading, isDateString, toDateString, weekdayShort,
@@ -22,6 +23,7 @@ function DayView() {
   const selected = logs.find((l) => l.id === selectedId) ?? null;
   const today = toDateString(new Date());
   const totalMs = logs.reduce((a, l) => a + l.durationMs, 0);
+  const words = logs.reduce((a, l) => a + transcriptLines(l).reduce((n, c) => n + c.content.split(/\s+/).filter(Boolean).length, 0), 0);
   const week = Array.from({ length: 7 }, (_, i) => addDays(date, i - 6));
 
   const groups: { heading: string; items: typeof logs }[] = [];
@@ -60,7 +62,7 @@ function DayView() {
             role="tab"
             aria-selected={d === date}
             onClick={() => { setDate(d); setSelectedId(null); }}
-            className={`flex min-h-14 min-w-14 flex-1 flex-col items-center justify-center rounded-btn border text-sm ${
+            className={`flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center rounded-btn border text-sm ${
               d === date ? "border-accent bg-accent text-white" : "border-border bg-card hover:bg-accent-light"
             }`}
           >
@@ -70,9 +72,14 @@ function DayView() {
         ))}
       </div>
 
-      <div className="mb-4 grid grid-cols-2 gap-3">
+      <div className="mb-4 grid grid-cols-3 gap-2 sm:gap-3">
         <StatCard label="Conversations" value={String(logs.length)} icon={<IconMic />} />
-        <StatCard label="Total time" value={formatDuration(totalMs)} icon={<IconClock />} />
+        <StatCard label="Time recorded" value={formatDuration(totalMs)} icon={<IconClock />} />
+        <StatCard label="Words captured" value={words.toLocaleString()} icon={<IconWave />} />
+      </div>
+
+      <div className="mb-5">
+        <DayStrip logs={logs} selectedId={selectedId} onSelect={setSelectedId} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
@@ -87,16 +94,21 @@ function DayView() {
           {groups.map((g) => (
             <div key={g.heading} className="mb-4">
               <h2 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">{g.heading}</h2>
-              <ul className="space-y-2">
+              <ul className="space-y-2 border-l-2 border-border pl-4">
                 {g.items.map((log) => {
-                  const preview = transcriptLines(log).slice(0, 2).map((l) => l.content).join(" ");
+                  const lines = transcriptLines(log);
+                  // The title is the first sentence; do not repeat it in the preview.
+                  const stem = log.title.replace(/[….]+$/, "");
+                  const rest = lines[0]?.content.startsWith(stem) ? lines.slice(1) : lines;
+                  const preview = rest.slice(0, 2).map((l) => l.content).join(" ");
                   return (
-                    <li key={log.id}>
+                    <li key={log.id} className="relative">
+                      <span className={`absolute -left-[23px] top-6 h-2.5 w-2.5 rounded-full ring-4 ring-background ${log.id === selectedId ? "bg-accent" : "bg-border"}`} />
                       <button
                         onClick={() => setSelectedId(log.id)}
                         aria-current={log.id === selectedId ? "true" : undefined}
-                        className={`block min-h-11 w-full rounded-card border p-4 text-left transition ${
-                          log.id === selectedId ? "border-accent bg-accent-light" : "border-border bg-card hover:border-accent/50"
+                        className={`relative block min-h-11 w-full animate-rise rounded-card border p-4 text-left transition hover:-translate-y-px hover:shadow-pop ${
+                          log.id === selectedId ? "border-accent bg-accent-light shadow-card" : "border-border bg-card shadow-card hover:border-accent/50"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -121,7 +133,11 @@ function DayView() {
             {selected ? (
               <ConversationDetail key={selected.id} log={selected} onBack={() => setSelectedId(null)} />
             ) : (
-              <Card><p className="text-sm text-muted">Select a conversation to read its transcript and play the audio.</p></Card>
+              <div className="flex min-h-72 flex-col items-center justify-center rounded-card border border-dashed border-border bg-card/60 px-6 py-12 text-center">
+                <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-accent-light text-accent"><IconWave width={26} height={26} /></span>
+                <p className="font-medium">Pick a conversation</p>
+                <p className="mt-1 max-w-xs text-sm text-muted">Its transcript and audio will show up here. Click a card or a block in your day.</p>
+              </div>
             )}
           </div>
         </section>

@@ -7,11 +7,11 @@ import { api } from "@/lib/api";
 import { addDays, browserTimezone, toDateString } from "@/lib/dates";
 import type { ExportFormat, ExportJob } from "@/lib/types";
 
-const FORMATS: { value: ExportFormat; label: string }[] = [
-  { value: "md", label: "Markdown (.md)" },
-  { value: "txt", label: "Plain text (.txt)" },
-  { value: "json", label: "JSON (.json)" },
-  { value: "wav", label: "Combined audio (.wav)" },
+const FORMATS: { value: ExportFormat; label: string; hint: string }[] = [
+  { value: "md", label: "Markdown", hint: "Best for pasting into ChatGPT" },
+  { value: "txt", label: "Plain text", hint: "Opens anywhere" },
+  { value: "json", label: "JSON", hint: "For developers and tools" },
+  { value: "wav", label: "Combined audio", hint: "One file you can listen to" },
 ];
 
 const PRESETS: { label: string; range: (t: string) => [string, string] }[] = [
@@ -100,23 +100,23 @@ export default function ExportPage() {
             </label>
             <input id="to" type="date" value={end} onChange={(e) => setEnd(e.target.value)} className={inputClass} />
           </div>
-          <div className="sm:col-span-2">
-            <label htmlFor="format" className="mb-1 block text-sm font-medium">
-              Format
-            </label>
-            <select
-              id="format"
-              value={format}
-              onChange={(e) => setFormat(e.target.value as ExportFormat)}
-              className={inputClass}
-            >
+          <fieldset className="sm:col-span-2">
+            <legend className="mb-2 block text-sm font-medium">Format</legend>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               {FORMATS.map((f) => (
-                <option key={f.value} value={f.value}>
-                  {f.label}
-                </option>
+                <label
+                  key={f.value}
+                  className={`flex min-h-16 cursor-pointer flex-col justify-center rounded-btn border p-3 transition ${
+                    format === f.value ? "border-accent bg-accent-light ring-1 ring-accent" : "border-border bg-card hover:border-accent/50"
+                  }`}
+                >
+                  <input type="radio" name="format" value={f.value} checked={format === f.value} onChange={() => setFormat(f.value)} className="sr-only" />
+                  <span className="text-sm font-medium">{f.label}</span>
+                  <span className="text-xs text-muted">{f.hint}</span>
+                </label>
               ))}
-            </select>
-          </div>
+            </div>
+          </fieldset>
           {invalid ? (
             <p className="text-sm text-danger sm:col-span-2">Pick a start date that is not after the end date.</p>
           ) : null}

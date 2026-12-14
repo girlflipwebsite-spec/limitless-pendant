@@ -41,7 +41,7 @@ export function AudioPlayer({ lifelogId, onTime, seekRequest }: Props) {
     return <ErrorPanel title="Audio is not available" error={error ?? new Error("No audio URL")} onRetry={() => refetch()} context={`Audio for recording ${lifelogId}`} />;
   }
   return (
-    <div className="rounded-btn bg-background p-3">
+    <div className="rounded-card bg-gradient-to-br from-accent-light to-background p-3 ring-1 ring-accent/10">
       <audio
         ref={audioRef}
         controls

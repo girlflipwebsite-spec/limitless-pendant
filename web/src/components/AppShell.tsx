@@ -82,9 +82,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen md:grid md:grid-cols-[232px_1fr]">
       {/* Desktop sidebar */}
-      <aside className="hidden border-r border-border bg-card md:sticky md:top-0 md:flex md:h-screen md:flex-col">
+      <aside className="hidden border-r border-border bg-card/80 backdrop-blur md:sticky md:top-0 md:flex md:h-screen md:flex-col">
         <div className="flex items-center gap-2.5 px-5 py-6">
-          <span className="flex h-9 w-9 items-center justify-center rounded-btn bg-accent text-white"><IconWave /></span>
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-accent-glow to-accent-dark text-white shadow-md shadow-accent/30"><IconWave /></span>
           <span className="text-lg font-semibold tracking-tight">Rememo</span>
         </div>
         <nav aria-label="Main" className="flex flex-col gap-1 px-3">
@@ -95,10 +95,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 key={href}
                 href={href}
                 aria-current={active ? "page" : undefined}
-                className={`flex min-h-11 items-center gap-3 rounded-btn px-3 text-sm font-medium transition ${
-                  active ? "bg-accent-light text-accent" : "text-ink hover:bg-background"
+                className={`relative flex min-h-11 items-center gap-3 rounded-btn px-3 text-sm font-medium transition ${
+                  active ? "bg-accent-light text-accent" : "text-muted hover:bg-background hover:text-ink"
                 }`}
               >
+                {active ? <span className="absolute -left-3 top-2.5 h-6 w-1 rounded-r-full bg-accent" /> : null}
                 <Icon /> {label}
               </Link>
             );
